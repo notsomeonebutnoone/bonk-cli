@@ -1,10 +1,11 @@
 {
   "name": "bonk-cli",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Terminal video downloader for editors — drop a link, pick quality, get Premiere-ready H.264/AAC. Playlists, cookies, yt-dlp.",
   "type": "module",
   "bin": {
-    "bonk": "dist/cli.js"
+    "bonk": "dist/cli.js",
+    "bonk-cli": "dist/cli.js"
   },
   "main": "./dist/cli.js",
   "files": [

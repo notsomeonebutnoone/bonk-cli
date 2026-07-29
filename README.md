@@ -13,8 +13,13 @@ Powered by [yt-dlp](https://github.com/yt-dlp/yt-dlp), bonk works with YouTube, 
 ```sh
 npx bonk-cli
 npx bonk-cli 'https://youtu.be/dQw4w9WgXcQ'
-bonk --update   # refresh the bundled yt-dlp
+bonk-cli --update   # refresh the bundled yt-dlp
 ```
+
+The first interactive `npx bonk-cli` launch installs the same version globally.
+After that, open it from any terminal with `bonk-cli` (the shorter `bonk` alias
+also remains available). If your npm global directory needs elevated
+permissions, run `npm install -g bonk-cli` once yourself.
 
 ## What bonk solves
 
@@ -30,15 +35,16 @@ bonk prefers native **H.264 + AAC** and only re-encodes when required (`veryfast
 
 ## Quick start
 
-**npm package name is `bonk-cli`** (plain `bonk` was already taken). The command is still `bonk`.
+**npm package name and command are both `bonk-cli`.** The shorter `bonk` command
+is included as an alias.
 
 ```sh
 # one-shot
 npx bonk-cli
 
-# global
+# installed automatically by the first interactive npx launch; manual equivalent
 npm install -g bonk-cli
-bonk
+bonk-cli
 ```
 
 ### Requirements

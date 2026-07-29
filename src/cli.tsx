@@ -6,6 +6,7 @@ import {captureFrames} from './lib/click-map.js'
 import {parseArgs} from './lib/args.js'
 import {readClipboard} from './lib/clipboard.js'
 import {isProbablyUrl} from './lib/platforms.js'
+import {installGlobalCommandWhenRunViaNpx} from './lib/global-command.js'
 import {updateYtDlp} from './lib/ytdlp.js'
 
 // read at runtime from the shipped package.json so npm version bumps
@@ -13,18 +14,18 @@ import {updateYtDlp} from './lib/ytdlp.js'
 const VERSION: string = createRequire(import.meta.url)('../package.json').version
 
 const HELP = `
-  bonk — drop a link. bonk it. premiere won’t flinch.
+  bonk-cli — drop a link. bonk it. premiere won’t flinch.
 
   Usage
-    $ bonk [url]
+    $ bonk-cli [url]
     $ npx bonk-cli [url]
 
   Examples
-    $ bonk https://youtu.be/dQw4w9WgXcQ
-    $ bonk https://youtube.com/playlist?list=…
-    $ bonk https://x.com/user/status/123456
-    $ bonk                 (interactive)
-    $ bonk --update        (refresh bundled yt-dlp)
+    $ bonk-cli https://youtu.be/dQw4w9WgXcQ
+    $ bonk-cli https://youtube.com/playlist?list=…
+    $ bonk-cli https://x.com/user/status/123456
+    $ bonk-cli                 (interactive)
+    $ bonk-cli --update        (refresh bundled yt-dlp)
 
   Options
     --theme <mode>  dark (default), light, or purple
@@ -40,6 +41,13 @@ const HELP = `
 `
 
 const args = parseArgs(process.argv.slice(2))
+
+// `npx` normally installs packages only in its temporary cache. Promote this
+// package to a regular global command on the first interactive npx launch so
+// subsequent terminals can start it with either `bonk-cli` or `bonk`.
+if (!args.help && !args.version && !args.error) {
+  installGlobalCommandWhenRunViaNpx(VERSION)
+}
 
 if (args.error) {
   console.error(`bonk: ${args.error}\nTry “bonk --help” for usage.`)
