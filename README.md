@@ -16,10 +16,10 @@ npx bonk-cli 'https://youtu.be/dQw4w9WgXcQ'
 bonk-cli --update   # refresh the bundled yt-dlp
 ```
 
-The first interactive `npx bonk-cli` launch installs the same version globally.
-After that, open it from any terminal with `bonk-cli` (the shorter `bonk` alias
-also remains available). If your npm global directory needs elevated
-permissions, run `npm install -g bonk-cli` once yourself.
+The first `npx bonk-cli` launch installs the same version globally. After that,
+open it from any terminal with `bonk-cli` (the shorter `bonk` alias also remains
+available). If your npm global directory needs elevated permissions, run
+`npm install -g bonk-cli` once yourself.
 
 ## What bonk solves
 
@@ -95,7 +95,7 @@ Inside the TUI:
 | `^c` | quit |
 | mouse | button, lists, footer, logo (home) |
 
-Files land in **`~/Downloads`** by default. Press `^l` from an idle or selection screen to choose another folder; bonk creates it when needed and remembers it for future launches. The final path is printed when you leave the full-screen UI.
+Files land in **the folder you launched bonk-cli from** by default. Press `^l` from an idle or selection screen to choose another folder; bonk creates it when needed and remembers it for future launches. The final path is printed when you leave the full-screen UI.
 
 ### Themes
 

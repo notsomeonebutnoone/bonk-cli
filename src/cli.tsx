@@ -1,17 +1,26 @@
 import React from 'react'
 import {createRequire} from 'node:module'
+import path from 'node:path'
+import {fileURLToPath} from 'node:url'
 import {render} from 'ink'
 import {App, type Outcome} from './app.js'
 import {captureFrames} from './lib/click-map.js'
 import {parseArgs} from './lib/args.js'
 import {readClipboard} from './lib/clipboard.js'
-import {isProbablyUrl} from './lib/platforms.js'
 import {installGlobalCommandWhenRunViaNpx} from './lib/global-command.js'
+import {isProbablyUrl} from './lib/platforms.js'
+import {launchDirectory} from './lib/settings.js'
 import {updateYtDlp} from './lib/ytdlp.js'
 
 // read at runtime from the shipped package.json so npm version bumps
 // can't drift from a hardcoded constant
 const VERSION: string = createRequire(import.meta.url)('../package.json').version
+const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+
+// npx may start the process in a cache folder; keep files relative to where
+// the user typed the command. Ctrl+L is the way to pick a different folder.
+const launchedFrom = launchDirectory()
+if (path.resolve(process.cwd()) !== launchedFrom) process.chdir(launchedFrom)
 
 const HELP = `
   bonk-cli — drop a link. bonk it. premiere won’t flinch.
@@ -33,9 +42,9 @@ const HELP = `
     -h, --help      this help
     -v, --version   version
 
-  Saves to ~/Downloads as edit-ready H.264/AAC MP4 when possible.
+  Saves to the folder you launched from as edit-ready H.264/AAC MP4 when possible.
   Playlists: download every clip or pick one, then choose a quality.
-  Press Ctrl+L in the app to choose and remember the download folder.
+  Press Ctrl+L in the app to choose and remember a different download folder.
   Needs cookies.txt (cwd or ~/.bonk/cookies.txt).
   yt-dlp under the hood — YouTube, X, IG, Threads, TikTok, and Snapchat.
 `
@@ -46,7 +55,7 @@ const args = parseArgs(process.argv.slice(2))
 // package to a regular global command on the first interactive npx launch so
 // subsequent terminals can start it with either `bonk-cli` or `bonk`.
 if (!args.help && !args.version && !args.error) {
-  installGlobalCommandWhenRunViaNpx(VERSION)
+  installGlobalCommandWhenRunViaNpx(VERSION, PACKAGE_ROOT)
 }
 
 if (args.error) {

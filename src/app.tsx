@@ -593,7 +593,7 @@ function AppContent({
               value={locationInput}
               onChange={setLocationInput}
               onSubmit={handleLocationSubmit}
-              placeholder="~/Downloads"
+              placeholder="."
               width={Math.max(10, boxWidth - 16)}
             />
           </FramedInput>

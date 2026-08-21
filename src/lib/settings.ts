@@ -5,7 +5,19 @@ import path from 'node:path'
 const CONFIG_DIR = path.join(os.homedir(), '.config', 'bonk')
 const SETTINGS_FILE = path.join(CONFIG_DIR, 'settings.json')
 
-export const DEFAULT_DOWNLOAD_DIR = path.join(os.homedir(), 'Downloads')
+/**
+ * Folder the user launched from. npm/npx expose this as INIT_CWD even if the
+ * process itself is sitting in a cache directory.
+ */
+export function launchDirectory(cwd = process.cwd(), env: NodeJS.ProcessEnv = process.env): string {
+  const initCwd = env.INIT_CWD?.trim()
+  return path.resolve(initCwd || cwd)
+}
+
+/** Fresh launches save here until the user picks another folder with Ctrl+L. */
+export function defaultDownloadDirectory(cwd = process.cwd(), env: NodeJS.ProcessEnv = process.env): string {
+  return launchDirectory(cwd, env)
+}
 
 type Settings = {
   downloadDir?: string
@@ -35,9 +47,9 @@ export function resolveDownloadDirectory(
 export function loadDownloadDirectory(): string {
   try {
     const parsed = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) as Settings
-    return parsed.downloadDir ? resolveDownloadDirectory(parsed.downloadDir) : DEFAULT_DOWNLOAD_DIR
+    return parsed.downloadDir ? resolveDownloadDirectory(parsed.downloadDir) : defaultDownloadDirectory()
   } catch {
-    return DEFAULT_DOWNLOAD_DIR
+    return defaultDownloadDirectory()
   }
 }
 
