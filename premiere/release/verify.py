@@ -1,6 +1,7 @@
 """Inspect customer artifacts and smoke-test the isolated Windows payload."""
 import hashlib
 import json
+import re
 import subprocess
 import tempfile
 import zipfile
@@ -8,6 +9,8 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
 downloads = root / 'release' / 'downloads'
+manifest = (root / 'premiere' / 'panel' / 'CSXS' / 'manifest.xml').read_text()
+version = re.search(r'ExtensionBundleVersion="(\d+\.\d+\.\d+)"', manifest).group(1)
 for package in downloads.glob('*.zxp'):
     with zipfile.ZipFile(package) as archive:
         names = archive.namelist()
@@ -52,11 +55,11 @@ for package in downloads.glob('*.zxp'):
                     process.stdout.close()
                     process.stderr.close()
 
-exe = downloads / 'Bonk-0.2.0-Windows-Setup.exe'
+exe = downloads / f'Bonk-{version}-Windows-Setup.exe'
 subprocess.run([exe, '/verify-payload'], check=True, timeout=30)
 print('Windows setup: embedded package checksum verified without installing')
-with zipfile.ZipFile(downloads / 'Bonk-0.2.0-macOS.zip') as archive:
-    assert archive.read('Bonk-0.2.0-macos.zxp') == (downloads / 'Bonk-0.2.0-macos.zxp').read_bytes()
+with zipfile.ZipFile(downloads / f'Bonk-{version}-macOS.zip') as archive:
+    assert archive.read(f'Bonk-{version}-macos.zxp') == (downloads / f'Bonk-{version}-macos.zxp').read_bytes()
     script = archive.getinfo('Install-Bonk.command')
     assert script.external_attr >> 16 & 0o111 == 0o111
     assert b'\r\n' not in archive.read(script)

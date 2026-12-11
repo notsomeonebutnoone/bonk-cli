@@ -7,12 +7,18 @@ import {execFileSync} from 'node:child_process'
 import {themes, LOGO_ART} from '../../dist/premiere-assets.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const version = '0.2.0'
+// One version source: the CEP manifest. Bump ExtensionBundleVersion there to release.
+const manifestSource = await fs.readFile(path.join(root, 'premiere/panel/CSXS/manifest.xml'), 'utf8')
+const version = manifestSource.match(/ExtensionBundleVersion="(\d+\.\d+\.\d+)"/)?.[1]
+if (!version) throw new Error('premiere/panel/CSXS/manifest.xml has no ExtensionBundleVersion.')
 const release = path.join(root, 'release')
 const cache = path.join(release, 'cache')
 const output = path.join(release, 'downloads')
 const privateDir = path.join(root, '.release-private')
 await Promise.all([cache, output, privateDir].map(folder => fs.mkdir(folder, {recursive: true})))
+// downloads/ is generated: clear it so an old version never ships or lands in SHA256SUMS.
+await fs.rm(output, {recursive: true, force: true})
+await fs.mkdir(output, {recursive: true})
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 async function get(url) {
   const response = await fetch(url)
@@ -117,8 +123,6 @@ for (const target of ['windows', 'macos']) {
   await fs.writeFile(path.join(stage, 'config.json'), JSON.stringify({packaged: true, runtimes, runtimeHashes}))
   await fs.writeFile(path.join(stage, 'runtime-manifest.json'), JSON.stringify(media, null, 2))
   await fs.copyFile(path.join(root, 'premiere/release/THIRD-PARTY-NOTICES.txt'), path.join(stage, 'THIRD-PARTY-NOTICES.txt'))
-  const manifestFile = path.join(stage, 'CSXS/manifest.xml')
-  await fs.writeFile(manifestFile, (await fs.readFile(manifestFile, 'utf8')).replaceAll('0.1.0', version))
   const zxp = path.join(output, `Bonk-${version}-${target}.zxp`)
   const signedPackage = path.join(stageRoot, `Bonk-${version}-${target}.zxp`)
   console.log(`Signing ${path.basename(zxp)}`)
@@ -143,8 +147,8 @@ await fs.writeFile(generated, csharp)
 execFileSync('C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe', ['/nologo', '/target:winexe', '/platform:x64',
   '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll', `/resource:${payload},Bonk.Payload`,
   `/out:${path.join(output, `Bonk-${version}-Windows-Setup.exe`)}`, generated], {stdio: 'pipe'})
-await fs.copyFile(path.join(root, 'premiere/release/Install-Bonk.command'), path.join(output, 'Install-Bonk.command'))
-await fs.copyFile(path.join(root, 'premiere/release/BUYER-README.txt'), path.join(output, 'READ-ME-FIRST.txt'))
+await fs.writeFile(path.join(output, 'Install-Bonk.command'), (await fs.readFile(path.join(root, 'premiere/release/Install-Bonk.command'), 'utf8')).replaceAll('__VERSION__', version), {mode: 0o755})
+await fs.writeFile(path.join(output, 'READ-ME-FIRST.txt'), (await fs.readFile(path.join(root, 'premiere/release/BUYER-README.txt'), 'utf8')).replaceAll('__VERSION__', version))
 execFileSync('python', [path.join(root, 'premiere/release/zip-macos.py'), output, version], {stdio: 'pipe'})
 await fs.writeFile(path.join(release, 'build-inventory.json'), JSON.stringify(inventory, null, 2))
 const checksums = []

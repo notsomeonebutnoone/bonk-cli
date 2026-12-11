@@ -1,11 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 cd -- "$(dirname -- "$0")"
-package="$PWD/Bonk-0.2.0-macos.zxp"
+package="$PWD/Bonk-__VERSION__-macos.zxp"
 installer='/Library/Application Support/Adobe/Adobe Desktop Common/RemoteComponents/UPI/UnifiedPluginInstallerAgent/UnifiedPluginInstallerAgent.app/Contents/macOS/UnifiedPluginInstallerAgent'
 printf '\nBonk for Premiere Pro 2026\nchiragvenkatesh.com\n\n'
 if [ ! -f "$package" ]; then
-  printf 'Keep this installer beside Bonk-0.2.0-macos.zxp.\n'
+  printf 'Keep this installer beside Bonk-__VERSION__-macos.zxp.\n'
   read -r -p 'Press Return to close. ' ignored
   exit 1
 fi

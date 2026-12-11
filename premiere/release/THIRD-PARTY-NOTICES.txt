@@ -15,7 +15,8 @@ Upstream downloads: https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.
 FFmpeg source and licensing: https://ffmpeg.org/
 
 yt-dlp is NOT bundled in this installer. Bonk uses an existing yt-dlp install or
-downloads it directly from https://github.com/yt-dlp/yt-dlp/releases/latest.
+downloads it directly from https://github.com/yt-dlp/yt-dlp/releases/latest and
+checks it against that release's published SHA2-256SUMS before running it.
 yt-dlp source and notices: https://github.com/yt-dlp/yt-dlp
 The yt-dlp standalone executable may include components with additional licenses.
 
