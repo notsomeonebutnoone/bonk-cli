@@ -6,3 +6,7 @@ dist/
 .claude/
 cookies.txt
 scripts/
+/release/
+/.release-private/
+*.p12
+*.pem

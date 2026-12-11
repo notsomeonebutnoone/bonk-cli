@@ -1,5 +1,6 @@
 import React, {useRef, useState} from 'react'
-import {Text, useInput} from 'ink'
+import {Box, Text, useInput} from 'ink'
+import {parseLinks} from '../lib/batch.js'
 import {stripMouseReports} from '../lib/use-mouse-click.js'
 import {useTheme} from '../theme.js'
 
@@ -15,7 +16,9 @@ type Props = {
   /** when a paste into an empty field satisfies this, submit immediately */
   submitOnPaste?: (value: string) => boolean
   /** tab pressed — accept a suggestion, etc. */
-  onTab?: () => void
+  onTab?: () => string | void
+  /** One URL per row; a completed paste opens the next row. */
+  linkRows?: number
 }
 
 const wordLeft = (text: string, from: number) => {
@@ -47,6 +50,7 @@ export function TextInput({
   history = [],
   submitOnPaste,
   onTab,
+  linkRows,
 }: Props) {
   const theme = useTheme()
   const [cursorState, setCursorState] = useState(value.length)
@@ -78,6 +82,9 @@ export function TextInput({
   }
 
   const recall = (text: string) => {
+    if (linkRows && text.trim()) {
+      try { text = `${parseLinks(text).join('\n')}\n` } catch { /* Keep invalid drafts editable. */ }
+    }
     setAnchorState(null)
     setCursorState(text.length)
     onChange(text)
@@ -91,7 +98,8 @@ export function TextInput({
       return
     }
     if (key.tab) {
-      onTab?.()
+      const suggestion = onTab?.()
+      if (typeof suggestion === 'string') recall(suggestion)
       return
     }
     if (key.pageUp || key.pageDown) return
@@ -101,6 +109,22 @@ export function TextInput({
     }
 
     if (key.upArrow || key.downArrow) {
+      if (linkRows && value.includes('\n') && historyPos === null) {
+        const start = value.lastIndexOf('\n', cursor - 1) + 1
+        const column = cursor - start
+        if (key.upArrow && start > 0) {
+          const previous = value.lastIndexOf('\n', start - 2) + 1
+          return place(Math.min(previous + column, start - 1), key.shift)
+        }
+        if (key.downArrow) {
+          const end = value.indexOf('\n', cursor)
+          if (end >= 0) {
+            const nextEnd = value.indexOf('\n', end + 1)
+            return place(Math.min(end + 1 + column, nextEnd < 0 ? value.length : nextEnd), key.shift)
+          }
+        }
+        return
+      }
       if (history.length === 0) return
       if (key.upArrow) {
         if (historyPos === null) draftRef.current = value
@@ -159,10 +183,19 @@ export function TextInput({
     // the screen otherwise pastes `[<0;34;12M`), control chars and newlines,
     // then replace the selection
     // eslint-disable-next-line no-control-regex
-    const clean = stripMouseReports(input).replace(/[\x00-\x1f\x7f]/g, '')
+    const clean = stripMouseReports(input).replace(/[\r\n\t]+/g, linkRows ? '\n' : ' ').replace(linkRows ? /[\x00-\x09\x0b-\x1f\x7f]/g : /[\x00-\x1f\x7f]/g, '')
     if (!clean) return
     const [start, end] = selection ?? [cursor, cursor]
     const next = value.slice(0, start) + clean + value.slice(end)
+    if (linkRows && clean.length > 1) {
+      try {
+        const lines = `${parseLinks(next).join('\n')}\n`
+        edit(lines, lines.length)
+        return
+      } catch {
+        // Incomplete links stay editable and are validated on submission.
+      }
+    }
     edit(next, start + clean.length)
     // a multi-char chunk is a paste — submit right away when it completes the field
     if (clean.length > 1 && value === '' && submitOnPaste?.(next.trim())) onSubmit?.(next)
@@ -170,6 +203,33 @@ export function TextInput({
 
   // scroll the window so the cursor stays visible (it can sit one past the end)
   const span = Math.max(8, width)
+  if (linkRows) {
+    const lines = value.split('\n')
+    const activeRow = value.slice(0, cursor).split('\n').length - 1
+    const firstRow = Math.max(0, activeRow - linkRows + 1)
+    let lineStart = lines.slice(0, firstRow).reduce((total, line) => total + line.length + 1, 0)
+    return (
+      <Box flexDirection="column">
+        {lines.slice(firstRow, firstRow + linkRows).map((line, index) => {
+          const start = lineStart
+          lineStart += line.length + 1
+          const active = firstRow + index === activeRow
+          const column = cursor - start
+          const offset = active ? Math.max(0, column - span + 1) : 0
+          return (
+            <Text key={firstRow + index}>
+              {Array.from({length: Math.min(span, line.length - offset + 1)}, (_, cell) => {
+                const position = start + offset + cell
+                const selected = selection !== null && position >= selection[0] && position < selection[1]
+                return <Text key={cell} color={theme.primary} inverse={selected || (active && position === cursor)}>{line[offset + cell] ?? ' '}</Text>
+              })}
+              {!line ? <Text color={theme.muted}>{(firstRow + index === 0 ? placeholder : 'Paste another link…').slice(0, span - 1)}</Text> : null}
+            </Text>
+          )
+        })}
+      </Box>
+    )
+  }
   let offset = Math.min(offsetRef.current, Math.max(0, value.length + 1 - span))
   if (cursor < offset) offset = cursor
   if (cursor > offset + span - 1) offset = cursor - span + 1

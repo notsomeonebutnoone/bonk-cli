@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ExtensionManifest Version="7.0" ExtensionBundleId="com.bonk.premiere" ExtensionBundleVersion="0.1.0" ExtensionBundleName="Bonk">
+  <ExtensionList><Extension Id="com.bonk.premiere.panel" Version="0.1.0" /></ExtensionList>
+  <ExecutionEnvironment>
+    <HostList><Host Name="PPRO" Version="[26.0,28.0)" /></HostList>
+    <LocaleList><Locale Code="All" /></LocaleList>
+    <RequiredRuntimeList><RequiredRuntime Name="CSXS" Version="12.0" /></RequiredRuntimeList>
+  </ExecutionEnvironment>
+  <DispatchInfoList><Extension Id="com.bonk.premiere.panel"><DispatchInfo>
+    <Resources>
+      <MainPath>./index.html</MainPath>
+      <ScriptPath>./host.jsx</ScriptPath>
+      <CEFCommandLine><Parameter>--enable-nodejs</Parameter></CEFCommandLine>
+    </Resources>
+    <Lifecycle><AutoVisible>true</AutoVisible></Lifecycle>
+    <UI><Type>Panel</Type><Menu>Bonk</Menu><Geometry>
+      <Size><Width>360</Width><Height>520</Height></Size>
+      <MinSize><Width>280</Width><Height>380</Height></MinSize>
+    </Geometry></UI>
+  </DispatchInfo></Extension></DispatchInfoList>
+</ExtensionManifest>

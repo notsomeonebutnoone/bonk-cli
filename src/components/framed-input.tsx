@@ -8,12 +8,14 @@ export function FramedInput({
   width,
   button,
   buttonDim = false,
+  inputRows = 1,
   children,
 }: {
   title: string
   width: number
   button?: string
   buttonDim?: boolean
+  inputRows?: number
   children: ReactNode
 }) {
   const theme = useTheme()
@@ -28,7 +30,7 @@ export function FramedInput({
       </Text>
       <Box
         width={width}
-        height={3}
+        height={inputRows + 2}
         borderStyle="round"
         borderColor={buttonDim ? theme.border : theme.accent}
         borderBackgroundColor={theme.background}
@@ -37,7 +39,7 @@ export function FramedInput({
         alignItems="center"
       >
         <Text color={theme.accent}>⌁ </Text>
-        <Box flexGrow={1} height={1} overflow="hidden">
+        <Box flexGrow={1} height={inputRows} overflow="hidden">
           {children}
         </Box>
         {button ? (

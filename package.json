@@ -10,6 +10,7 @@
   "main": "./dist/cli.js",
   "files": [
     "dist",
+    "premiere",
     "LICENSE",
     "README.md"
   ],
@@ -21,6 +22,9 @@
     "dev": "tsup --watch",
     "test": "node run-tests.mjs",
     "typecheck": "tsc --noEmit",
+    "premiere:install": "npm run build && node premiere/install.mjs",
+    "premiere:test": "node --test premiere/tests/*.test.cjs",
+    "premiere:release": "npm run build && node premiere/release/build.mjs",
     "prestart": "npm run build",
     "start": "node dist/cli.js",
     "prepack": "npm run build",

@@ -38,10 +38,9 @@ export function parseArgs(args: string[]): CliArgs {
     }
   }
 
-  if (positional.length > 1) return {...result, error: 'expected a single url'}
   if (result.update && positional.length > 0) {
     return {...result, error: '--update does not take a url'}
   }
-  result.initialUrl = positional[0]
+  result.initialUrl = positional.length ? positional.join(' ') : undefined
   return result
 }

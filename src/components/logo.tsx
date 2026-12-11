@@ -3,11 +3,7 @@ import {Box, Text} from 'ink'
 import {type Theme, useTheme} from '../theme.js'
 
 // BONK block wordmark — colored with theme accent
-const ART = [
-  '█▀▄ █▀█ █▄ █ █▄▀',
-  '█▀▄ █ █ █ ▀█ █▀▄',
-  '▀▀  ▀▀▀ ▀  ▀ ▀ ▀',
-]
+import {LOGO_ART as ART} from '../lib/logo-art.js'
 const GRID = ART.map(line => [...line])
 const ROWS = GRID.length
 

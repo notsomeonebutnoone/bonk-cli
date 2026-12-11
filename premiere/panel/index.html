@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; object-src 'none'">
+  <title>Bonk</title><link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header><button id="home" class="brand" aria-label="Bonk home"><span>◆</span><pre id="logo">█▀▄ █▀█ █▄ █ █▄▀
+█▀▄ █ █ █ ▀█ █▀▄
+▀▀  ▀▀▀ ▀  ▀ ▀ ▀</pre></button>
+  <h1>MEDIA IN. EDIT-READY OUT.</h1>
+  <p class="platforms">youtube / x / instagram / threads / tiktok / snapchat</p></header>
+  <main>
+    <div class="destination"><span>PREMIERE</span><button id="refresh" title="Use the bin selected in Premiere">◆ <span id="target">use selected bin</span> ↗</button></div>
+    <section id="input-screen">
+      <label for="url">● DROP A LINK</label>
+      <div class="source"><span class="glyph">⌁</span><textarea id="url" rows="2" placeholder="paste a link…" spellcheck="false" aria-label="Media links, one per line"></textarea><button id="bonk" class="primary">BONK ↗</button></div>
+      <p class="hint">one link per line · paste more to build a batch</p>
+      <button id="clipboard" class="quiet">⇥ paste from clipboard</button>
+    </section>
+    <section id="batch-screen" hidden>
+      <label for="batch-name">● NAME THIS BATCH</label>
+      <div class="source"><span class="glyph">⌁</span><input id="batch-name" autocomplete="off"><button id="batch-submit" class="primary">USE ↗</button></div>
+      <p class="hint">all clips go into a new folder at your download location</p>
+    </section>
+    <section id="pick-screen" class="frame" hidden>
+      <h2 id="pick-title"></h2><p id="metadata" class="hint"></p>
+      <div id="choices" role="group" aria-label="Download choices"></div>
+    </section>
+    <section id="progress-screen" class="frame" hidden>
+      <h2 id="clip-title">cracking knuckles…</h2>
+      <progress id="progress" max="100"></progress><p id="progress-meta" class="hint"></p>
+    </section>
+    <section id="result-screen" class="frame" hidden>
+      <h2 id="result-title">✓ bonked</h2><div id="saved" class="path"></div>
+      <button id="retry" hidden>↵ retry import into selected bin</button>
+      <button id="again" class="primary">↵ hit another</button>
+    </section>
+    <p id="status" role="status" aria-live="polite"></p>
+    <button id="back" class="quiet" hidden><kbd>esc</kbd> back</button>
+  </main>
+  <footer>
+    <button id="browse" class="location" title="Change and remember download location"><span>↓</span> <span id="folder">loading location…</span></button>
+    <nav aria-label="Shortcuts"><button id="enter-hint"><kbd>↵</kbd> <span id="enter-label">bonk</span></button><button id="location-hint"><kbd>^l</kbd> location</button><button id="theme"><kbd>^t</kbd> <span id="skin">skin:dark</span></button></nav>
+  </footer>
+  <script src="panel.js"></script>
+</body>
+</html>

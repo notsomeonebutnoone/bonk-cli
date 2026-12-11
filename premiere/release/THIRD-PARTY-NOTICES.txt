@@ -1,0 +1,27 @@
+Bonk for Premiere Pro
+Publisher: chiragvenkatesh.com
+
+Bonk is provided under the MIT license in licenses/Bonk-MIT.txt.
+This package includes unmodified Node.js executables. Their licenses and
+third-party notices are provided in licenses/Node-*.txt.
+Node.js project: https://nodejs.org/
+
+FFmpeg is NOT bundled in this installer. On first use, Bonk downloads the
+platform-specific FFmpeg b6.1.1 build directly from the ffmpeg-static project's
+GitHub release and verifies it against the checksums in runtime-manifest.json.
+The upstream build license and build information are in licenses/FFmpeg-*.
+These builds include GPL components; consult those notices for details.
+Upstream downloads: https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1
+FFmpeg source and licensing: https://ffmpeg.org/
+
+yt-dlp is NOT bundled in this installer. Bonk uses an existing yt-dlp install or
+downloads it directly from https://github.com/yt-dlp/yt-dlp/releases/latest.
+yt-dlp source and notices: https://github.com/yt-dlp/yt-dlp
+The yt-dlp standalone executable may include components with additional licenses.
+
+Downloads require internet access. Media, credentials, and download history
+remain on the user's machine. Third-party media services and upstream tool
+download servers receive requests necessary to perform downloads.
+
+Adobe and Premiere Pro are trademarks of Adobe. Bonk is independently developed
+and is not affiliated with or endorsed by Adobe or the media services it supports.

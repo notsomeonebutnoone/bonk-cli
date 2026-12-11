@@ -7,6 +7,7 @@ import {App, type Outcome} from './app.js'
 import {captureFrames} from './lib/click-map.js'
 import {parseArgs} from './lib/args.js'
 import {readClipboard} from './lib/clipboard.js'
+import {parseLinks} from './lib/batch.js'
 import {installGlobalCommandWhenRunViaNpx} from './lib/global-command.js'
 import {isProbablyUrl} from './lib/platforms.js'
 import {launchDirectory} from './lib/settings.js'
@@ -26,8 +27,8 @@ const HELP = `
   bonk-cli — drop a link. bonk it. premiere won’t flinch.
 
   Usage
-    $ bonk-cli [url]
-    $ npx bonk-cli [url]
+    $ bonk-cli [url ...]
+    $ npx bonk-cli [url ...]
 
   Examples
     $ bonk-cli https://youtu.be/dQw4w9WgXcQ
@@ -44,7 +45,10 @@ const HELP = `
 
   Saves to the folder you launched from as edit-ready H.264/AAC MP4 when possible.
   Playlists: download every clip or pick one, then choose a quality.
-  Press Ctrl+L in the app to choose and remember a different download folder.
+  Multiple links: name a batch folder, then choose a quality for all videos.
+  Paste one link per line; a new line opens after each paste.
+  Click BONK or press Enter when ready. Only multiple links ask for a folder.
+  Press Ctrl+L in the app to choose and remember the download folder.
   Needs cookies.txt (cwd or ~/.bonk/cookies.txt).
   yt-dlp under the hood — YouTube, X, IG, Threads, TikTok, and Snapchat.
 `
@@ -97,8 +101,11 @@ const isTTY = Boolean(process.stdout.isTTY)
 let clipboardUrl: string | undefined
 if (!initialUrl && isTTY) {
   const clipped = readClipboard().trim()
-  // reject multi-line clipboard content — new URL() silently strips newlines
-  if (clipped && !/\s/.test(clipped) && isProbablyUrl(clipped)) clipboardUrl = clipped
+  try {
+    clipboardUrl = parseLinks(clipped).join(' ')
+  } catch {
+    // Only offer clipboard contents when every item is a valid media URL.
+  }
 }
 const enterAltScreen = () => process.stdout.write('\x1b[?1049h\x1b[H')
 // also switch mouse tracking off — a crash can skip React effect cleanup
@@ -108,8 +115,7 @@ if (isTTY) {
   enterAltScreen()
   process.on('exit', leaveAltScreen)
   // restore the terminal BEFORE a crash prints, or the stack trace is
-  // wiped along with the alternate screen and the app looks like it
-  // silently quit
+  // wiped along with the alternate screen and the event loop quits
   for (const event of ['uncaughtException', 'unhandledRejection'] as const) {
     process.on(event, (error: unknown) => {
       leaveAltScreen()

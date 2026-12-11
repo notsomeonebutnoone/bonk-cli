@@ -73,9 +73,21 @@ Browser extensions such as “Get cookies.txt LOCALLY” can create this file wh
 
 ## Commands
 
+### Premiere Pro panel
+
+For a dockable **Premiere Pro 2026** panel, run `npm run premiere:install` from
+this checkout after installing dependencies. Restart Premiere and open
+**Window > Extensions > Bonk**. Select a project bin, paste links, press **BONK**,
+and choose quality. The panel shares the CLI's skins, playlist/batch flow,
+and download location, then imports the finished media automatically.
+
+This local development installer enables unsigned CEP panels and uses this
+checkout's Node runtime and dependencies. See [panel setup and usage](premiere/README.md).
+
 ```sh
 bonk                              # interactive — drop a link
 bonk <url>                        # jump straight into the flow
+bonk <url> <url> ...              # download a batch into a named folder
 bonk <playlist-url>               # download all or pick one, then choose quality
 bonk --theme dark|light|purple    # start on a palette
 bonk -U / --update                # self-update ~/.bonk/bin/yt-dlp
@@ -96,6 +108,17 @@ Inside the TUI:
 | mouse | button, lists, footer, logo (home) |
 
 Files land in **the folder you launched bonk-cli from** by default. Press `^l` from an idle or selection screen to choose another folder; bonk creates it when needed and remembers it for future launches. The final path is printed when you leave the full-screen UI.
+
+Paste a link to open another input line automatically. Paste additional links
+one at a time or paste a whole list; each link appears on its own line. Use ↑/↓
+to edit earlier lines, then click **BONK** or press Enter when ready. Only batches
+with multiple links ask for a folder name; one link goes straight to the usual flow.
+You can also pass multiple quoted URLs on the command line. Choose a folder name (or accept
+the suggested name), then choose a quality for the whole batch. All videos go in
+that new folder inside your download location; your saved download location stays
+the same. Use a new folder name for each batch. Playlist links in a batch include
+all available clips. Downloads run in order and stop if a clip fails; files already
+downloaded remain in the batch folder.
 
 ### Themes
 

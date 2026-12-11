@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   baseYtDlpArgs,
+  browserCookieCandidates,
   buildChoices,
   buildPlaylistChoices,
+  isCookiesAuthError,
   normalizePlaylistEntry,
   PREMIERE_FFMPEG_ARGS,
   sanitizeFilename,
@@ -26,6 +28,29 @@ test('base args are exactly cookies + node runtime + remote ejs components', () 
   assert.equal(args[3], 'node')
   assert.equal(args[4], '--remote-components')
   assert.equal(args[5], 'ejs:github')
+})
+
+test('isCookiesAuthError matches yt-dlp cookie / bot-check guidance', () => {
+  assert.equal(
+    isCookiesAuthError(
+      "Sign in to confirm you're not a bot. Use --cookies-from-browser or --cookies for the authentication.",
+    ),
+    true,
+  )
+  assert.equal(isCookiesAuthError('ERROR: [youtube] Use --cookies for the authentication'), true)
+  assert.equal(isCookiesAuthError('cookies.txt not found. Place a Netscape cookies export at:'), true)
+  assert.equal(isCookiesAuthError('Login Required'), true)
+  // ordinary download failures must not trigger a browser cookie scrape
+  assert.equal(isCookiesAuthError('Video unavailable'), false)
+  assert.equal(isCookiesAuthError('ffmpeg failed (exit 1)'), false)
+  assert.equal(isCookiesAuthError('HTTP Error 404: Not Found'), false)
+})
+
+test('browserCookieCandidates always includes chrome and firefox', () => {
+  const browsers = browserCookieCandidates()
+  assert.ok(browsers.includes('chrome'))
+  assert.ok(browsers.includes('firefox'))
+  assert.ok(browsers.length >= 3)
 })
 
 test('premiere re-encode args use fast preset H.264 + AAC (not vp9/av1)', () => {

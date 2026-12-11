@@ -13,7 +13,8 @@ import {TextInput} from './components/text-input.js'
 import {clickTargetAt, findFrameRow, frameRowSpan, type ClickTarget} from './lib/click-map.js'
 import {formatBytes, formatDuration, formatEta, formatSpeed, shortenPath, truncate, wrapText} from './lib/format.js'
 import {addToHistory, loadHistory} from './lib/history.js'
-import {detectPlatform, isProbablyUrl, type Platform} from './lib/platforms.js'
+import {detectPlatform, type Platform} from './lib/platforms.js'
+import {createBatchDirectory, parseLinks} from './lib/batch.js'
 import {loadDownloadDirectory, saveDownloadDirectory} from './lib/settings.js'
 import {useMouseClick} from './lib/use-mouse-click.js'
 import {nextThemeMode, ThemeProvider, type ThemeMode, useTheme} from './theme.js'
@@ -107,12 +108,15 @@ type Phase =
   | {name: 'picking-video'}
   | {name: 'picking'}
   | {name: 'location'; error?: string}
+  | {name: 'batch-folder'; error?: string}
   | {
       name: 'downloading'
       choice: DownloadChoice
       progress?: DownloadProgress
       processing: boolean
       refreshing?: boolean
+      /** Shown while auto-exporting cookies from a browser after an auth error. */
+      status?: string
       batch?: {current: number; total: number; title: string}
     }
   | {name: 'done'; filepath: string; downloadedCount?: number}
@@ -144,6 +148,7 @@ const HINTS: Record<Phase['name'], Array<[string, string]>> = {
     ['esc', 'cancel'],
     ['^c', 'bail'],
   ],
+  'batch-folder': [['↵', 'use folder'], ['esc', 'back'], ['^c', 'bail']],
   downloading: [
     ['esc', 'abort'],
     ['^c', 'bail'],
@@ -193,6 +198,9 @@ function AppContent({
   const [urlInput, setUrlInput] = useState('')
   const [downloadDir, setDownloadDir] = useState(loadDownloadDirectory)
   const [locationInput, setLocationInput] = useState('')
+  const [batchFolderInput, setBatchFolderInput] = useState('')
+  const batchLinksRef = useRef<string[]>([])
+  const batchDirectoryRef = useRef<string | undefined>(undefined)
   const [history, setHistory] = useState(loadHistory)
   const [platform, setPlatform] = useState<Platform>()
   const [info, setInfo] = useState<VideoInfo>()
@@ -215,6 +223,7 @@ function AppContent({
   // leave room for the six-line wordmark, panel chrome, and footer keycaps
   const listLimit = Math.max(3, Math.min(8, rows - 20))
   const showSubline = rows >= 27
+  const linkRows = Math.min(urlInput.split('\n').length, Math.max(2, Math.min(6, rows - 19)))
   const playlistDuration = playlist?.entries.every(entry => entry.duration && entry.duration > 0)
     ? playlist.entries.reduce((total, entry) => total + (entry.duration ?? 0), 0)
     : undefined
@@ -237,6 +246,19 @@ function AppContent({
   }, [])
 
   const startProbe = useCallback(async (targetUrl: string) => {
+    let links: string[]
+    try {
+      links = parseLinks(targetUrl)
+    } catch (error) {
+      setPhase({name: 'input', warning: (error as Error).message})
+      return
+    }
+    if (links.length > 1 && !batchDirectoryRef.current) {
+      batchLinksRef.current = links
+      setBatchFolderInput(`bonk-${new Date().toISOString().replace(/[:.]/g, '-')}`)
+      setPhase({name: 'batch-folder'})
+      return
+    }
     const controller = new AbortController()
     abortRef.current = controller
     setPlatform(detectPlatform(targetUrl))
@@ -250,8 +272,28 @@ function AppContent({
         (await ensureYtDlp(status => setPhase({name: 'probing', status}), controller.signal))
       ytdlpRef.current = ytdlp
       if (controller.signal.aborted) return
+      if (links.length > 1) {
+        const entries: PlaylistEntry[] = []
+        for (const [index, link] of links.entries()) {
+          setPhase({name: 'probing', status: `reading link ${index + 1}/${links.length}…`})
+          const result = await probe(ytdlp, link, controller.signal)
+          if (controller.signal.aborted) return
+          if (result.kind === 'playlist') entries.push(...result.playlist.entries)
+          else entries.push({id: String(index), url: link, title: result.info.title, duration: result.info.duration})
+        }
+        if (!entries.length) throw new Error('no available videos in these links')
+        const first = entries[0]!
+        const result = await probeVideo(ytdlp, first.url, controller.signal)
+        if (controller.signal.aborted) return
+        setPlaylist({title: `${links.length} links`, entries})
+        playlistUrlRef.current = targetUrl
+        applyVideoProbe(result.info, result.infoJsonPath, first.url, true, entries)
+        return
+      }
       setPhase({name: 'probing', status: 'reading the room…'})
-      const outcome = await probe(ytdlp, targetUrl, controller.signal)
+      const outcome = await probe(ytdlp, targetUrl, controller.signal, status =>
+        setPhase({name: 'probing', status}),
+      )
       if (controller.signal.aborted) return
       if (outcome.kind === 'playlist') {
         setPlaylist(outcome.playlist)
@@ -272,6 +314,8 @@ function AppContent({
   }, [initialUrl, startProbe])
 
   const resetToInput = useCallback(() => {
+    batchLinksRef.current = []
+    batchDirectoryRef.current = undefined
     setUrl('')
     setUrlInput('')
     setPlatform(undefined)
@@ -284,13 +328,19 @@ function AppContent({
   }, [])
 
   const cancelRun = useCallback(() => {
-    const retryUrl = playlistUrlRef.current ?? url
+    const retryUrl = batchLinksRef.current.length
+      ? `${batchLinksRef.current.join('\n')}\n`
+      : playlistUrlRef.current ?? url
     abortRef.current?.abort()
     resetToInput()
-    setUrlInput(retryUrl) // keep the original playlist link around on a batch cancel
+    setUrlInput(retryUrl) // restore one link per row, with a blank row ready for another
   }, [resetToInput, url])
 
   const backFromFormatPicker = useCallback(() => {
+    if (batchLinksRef.current.length) {
+      cancelRun()
+      return
+    }
     if (playlist && playlist.entries.length > 1) {
       setInfo(undefined)
       setDownloadAll(false)
@@ -301,9 +351,10 @@ function AppContent({
       return
     }
     resetToInput()
-  }, [playlist, resetToInput])
+  }, [playlist, resetToInput, cancelRun])
 
   const openLocationPicker = useCallback(() => {
+    if (batchDirectoryRef.current) return
     if (phase.name === 'probing' || phase.name === 'downloading' || phase.name === 'location') return
     locationReturnRef.current = phase
     setLocationInput(downloadDir)
@@ -325,6 +376,15 @@ function AppContent({
     }
   }
 
+  const handleBatchFolderSubmit = (value: string) => {
+    try {
+      batchDirectoryRef.current = createBatchDirectory(downloadDir, value)
+      void startProbe(batchLinksRef.current.join(' '))
+    } catch (error) {
+      setPhase({name: 'batch-folder', error: error instanceof Error ? error.message : String(error)})
+    }
+  }
+
   useInput(
     (input, key) => {
       if (key.ctrl && input === 't') {
@@ -340,6 +400,7 @@ function AppContent({
         return
       }
       if (key.escape && phase.name === 'picking') backFromFormatPicker()
+      if (key.escape && phase.name === 'batch-folder') cancelRun()
       if (key.escape && (phase.name === 'picking-video' || phase.name === 'error' || phase.name === 'done')) {
         resetToInput()
       }
@@ -351,16 +412,12 @@ function AppContent({
 
   const handleUrlSubmit = (value: string) => {
     const trimmed = value.trim()
-    if (!isProbablyUrl(trimmed)) {
-      setPhase({name: 'input', warning: 'not a url, pal — need the full https:// thing'})
-      return
-    }
     setUrl(trimmed)
     void startProbe(trimmed)
   }
 
   const clipboardOffered = Boolean(clipboardUrl) && urlInput === ''
-  const clipboardAccepted = Boolean(clipboardUrl) && urlInput === clipboardUrl
+  const clipboardAccepted = Boolean(clipboardUrl) && urlInput.trim().replace(/\s+/g, ' ') === clipboardUrl
 
   const handleEntryPick = (item: {value: number}) => {
     const all = item.value === -1
@@ -372,7 +429,9 @@ function AppContent({
     void (async () => {
       try {
         const ytdlp = ytdlpRef.current
-        const result = await probeVideo(ytdlp, entry.url, controller.signal)
+        const result = await probeVideo(ytdlp, entry.url, controller.signal, status =>
+          setPhase({name: 'probing', status}),
+        )
         if (controller.signal.aborted) return
         applyVideoProbe(result.info, result.infoJsonPath, entry.url, all, playlist?.entries)
       } catch (error) {
@@ -384,15 +443,28 @@ function AppContent({
 
   const handlePick = (item: {value: number}) => {
     const choice = choices[item.value]
+    const outDir = batchDirectoryRef.current ?? downloadDir
     const controller = new AbortController()
     abortRef.current = controller
     setPhase({name: 'downloading', choice, processing: false})
     void (async () => {
       const handlers = {
         onProgress: (progress: DownloadProgress) =>
-          setPhase(prev => (prev.name === 'downloading' ? {...prev, progress, processing: false} : prev)),
+          setPhase(prev =>
+            prev.name === 'downloading'
+              ? {...prev, progress, processing: false, status: undefined}
+              : prev,
+          ),
         onProcessing: () =>
-          setPhase(prev => (prev.name === 'downloading' ? {...prev, processing: true} : prev)),
+          setPhase(prev =>
+            prev.name === 'downloading' ? {...prev, processing: true, status: undefined} : prev,
+          ),
+        onStatus: (status: string) =>
+          setPhase(prev =>
+            prev.name === 'downloading'
+              ? {...prev, progress: undefined, processing: false, status}
+              : prev,
+          ),
       }
       try {
         const ffmpegLocation = await findFfmpeg()
@@ -406,7 +478,7 @@ function AppContent({
             ffmpegLocation,
             url: videoUrl,
             choice,
-            outDir: downloadDir,
+            outDir,
             title,
           }
           try {
@@ -416,7 +488,9 @@ function AppContent({
             if (controller.signal.aborted) throw error
             // cached media urls can expire — retry with a fresh extraction
             setPhase(prev =>
-              prev.name === 'downloading' ? {...prev, progress: undefined, refreshing: true} : prev,
+              prev.name === 'downloading'
+                ? {...prev, progress: undefined, refreshing: true, status: undefined}
+                : prev,
             )
             return download(base, handlers, controller.signal)
           }
@@ -424,6 +498,7 @@ function AppContent({
 
         if (downloadAll && playlist) {
           for (const [index, entry] of playlist.entries.entries()) {
+            if (controller.signal.aborted) return
             setPhase(prev =>
               prev.name === 'downloading'
                 ? {
@@ -431,6 +506,7 @@ function AppContent({
                     progress: undefined,
                     processing: false,
                     refreshing: false,
+                    status: undefined,
                     batch: {current: index + 1, total: playlist.entries.length, title: entry.title},
                   }
                 : prev,
@@ -438,13 +514,22 @@ function AppContent({
             const result =
               index === 0 && info && infoJsonRef.current
                 ? {info, infoJsonPath: infoJsonRef.current}
-                : await probeVideo(ytdlpRef.current, entry.url, controller.signal)
+                : await probeVideo(ytdlpRef.current, entry.url, controller.signal, status =>
+                    setPhase(prev =>
+                      prev.name === 'downloading'
+                        ? {...prev, progress: undefined, processing: false, status}
+                        : prev.name === 'probing'
+                          ? {name: 'probing', status}
+                          : prev,
+                    ),
+                  )
             await downloadOne(entry.url, result.info.title || entry.title, result.infoJsonPath)
           }
           const playlistUrl = playlistUrlRef.current ?? url
-          onOutcome({filepath: downloadDir})
+          if (controller.signal.aborted) return
+          onOutcome({filepath: outDir})
           setHistory(addToHistory(playlistUrl))
-          setPhase({name: 'done', filepath: downloadDir, downloadedCount: playlist.entries.length})
+          setPhase({name: 'done', filepath: outDir, downloadedCount: playlist.entries.length})
         } else {
           const filepath = await downloadOne(url, info?.title, infoJsonRef.current)
           onOutcome({filepath})
@@ -459,10 +544,10 @@ function AppContent({
   }
 
   let hints: Array<[string, string]> = [...HINTS[phase.name], ['^t', `skin:${theme.mode}`]]
-  if (phase.name !== 'probing' && phase.name !== 'downloading' && phase.name !== 'location') {
+  if (!batchDirectoryRef.current && phase.name !== 'probing' && phase.name !== 'downloading' && phase.name !== 'location') {
     hints = [hints[0]!, ['^l', 'location'], ...hints.slice(1)]
   }
-  if (phase.name === 'input' && history.length > 0) {
+  if (phase.name === 'input' && history.length > 0 && !urlInput) {
     hints = [hints[0]!, ['↑', 'recent'], ...hints.slice(1)]
   }
 
@@ -476,12 +561,14 @@ function AppContent({
     if (key === 'esc') {
       if (phase.name === 'probing' || phase.name === 'downloading') return cancelRun
       if (phase.name === 'location') return closeLocationPicker
+      if (phase.name === 'batch-folder') return cancelRun
       if (phase.name === 'picking') return backFromFormatPicker
       return resetToInput
     }
     if (key === '↵') {
       if (phase.name === 'input') return () => handleUrlSubmit(urlInput)
       if (phase.name === 'location') return () => handleLocationSubmit(locationInput)
+      if (phase.name === 'batch-folder') return () => handleBatchFolderSubmit(batchFolderInput)
       if (phase.name === 'picking-video') return () => handleEntryPick({value: entryHighlightRef.current})
       if (phase.name === 'picking') return () => handlePick({value: highlightRef.current})
       if (phase.name === 'error' || phase.name === 'done') return resetToInput
@@ -495,6 +582,9 @@ function AppContent({
   }
   if (phase.name === 'location') {
     clickTargets.push({match: ' SET ↗ ', padY: 1, action: () => handleLocationSubmit(locationInput)})
+  }
+  if (phase.name === 'batch-folder') {
+    clickTargets.push({match: ' USE ↗ ', padY: 1, action: () => handleBatchFolderSubmit(batchFolderInput)})
   }
   if (phase.name === 'picking-video' && playlist) {
     const labelWidth = Math.max(20, Math.min(44, contentWidth - 34))
@@ -550,20 +640,21 @@ function AppContent({
 
       {phase.name === 'input' && (
         <Box flexDirection="column" alignItems="center">
-          <FramedInput title="Source URL" width={boxWidth} button={BONK_BUTTON}>
+          <FramedInput title="Source URLs" width={boxWidth} button={BONK_BUTTON} inputRows={linkRows}>
             <TextInput
               value={urlInput}
               onChange={setUrlInput}
               onSubmit={handleUrlSubmit}
               placeholder="Paste a video or playlist link…"
+              linkRows={linkRows}
               width={Math.max(10, boxWidth - 17)}
               history={history}
-              submitOnPaste={isProbablyUrl}
               onTab={() => {
-                if (clipboardOffered) setUrlInput(clipboardUrl!)
+                if (clipboardOffered) return clipboardUrl!
               }}
             />
           </FramedInput>
+          <Text color={theme.muted}>one link per line · ↑↓ to edit · BONK or ↵ when ready</Text>
           {phase.warning ? (
             <Text color={theme.muted}>✗ {phase.warning}</Text>
           ) : clipboardOffered ? (
@@ -602,6 +693,21 @@ function AppContent({
           ) : (
             <Text color={theme.muted}>relative paths start from {truncate(process.cwd(), 42)}</Text>
           )}
+        </Box>
+      )}
+
+      {phase.name === 'batch-folder' && (
+        <Box flexDirection="column" alignItems="center">
+          <FramedInput title="Name this batch folder" width={boxWidth} button="USE">
+            <TextInput
+              value={batchFolderInput}
+              onChange={setBatchFolderInput}
+              onSubmit={handleBatchFolderSubmit}
+              width={Math.max(10, boxWidth - 16)}
+            />
+          </FramedInput>
+          <Text color={theme.muted}>{batchLinksRef.current.length} links · inside {shortenPath(downloadDir, os.homedir(), 40)}</Text>
+          {phase.error ? <Text color={theme.accentSecondary}>✗ {phase.error}</Text> : null}
         </Box>
       )}
 
@@ -656,7 +762,7 @@ function AppContent({
             ) : null}
             <Gap />
             <Text color={theme.muted}>
-              ▸ {downloadAll ? 'playlist' : platform.label}
+              ▸ {downloadAll ? batchDirectoryRef.current ? 'batch' : 'playlist' : platform.label}
               {downloadAll
                 ? playlistDuration
                   ? ` · ${formatDuration(playlistDuration)}`
@@ -735,7 +841,11 @@ function AppContent({
                   <Spinner type="dots" />
                 </Text>
                 <Text color={theme.muted}>
-                  {phase.refreshing ? ' link went stale — fresh swing…' : ' winding up…'}
+                  {phase.status
+                    ? ` ${phase.status}`
+                    : phase.refreshing
+                      ? ' link went stale — fresh swing…'
+                      : ' winding up…'}
                 </Text>
               </Text>
             </>

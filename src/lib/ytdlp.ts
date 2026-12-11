@@ -28,6 +28,16 @@ export function resolveCookiesPath(): string {
   return candidates[0]!
 }
 
+/**
+ * Where to write a fresh browser cookie export.
+ * Overwrite the cookies file already in use when present; otherwise ~/.bonk/cookies.txt.
+ */
+export function cookiesWritePath(): string {
+  const existing = resolveCookiesPath()
+  if (existsSync(existing)) return existing
+  return path.join(os.homedir(), '.bonk', 'cookies.txt')
+}
+
 /** Always-on args. Never omit these. */
 export function baseYtDlpArgs(cookiesPath = resolveCookiesPath()): string[] {
   return [
@@ -45,6 +55,135 @@ export function assertCookiesPresent(cookiesPath = resolveCookiesPath()): void {
     throw new Error(
       `cookies.txt not found. Place a Netscape cookies export at:\n  ${path.resolve(process.cwd(), 'cookies.txt')}\n  or ~/.bonk/cookies.txt`,
     )
+  }
+}
+
+/** Browsers yt-dlp can pull cookies from, ordered by how common they are per OS. */
+export function browserCookieCandidates(): string[] {
+  if (process.platform === 'darwin') {
+    return ['chrome', 'safari', 'firefox', 'edge', 'brave', 'chromium', 'opera', 'vivaldi']
+  }
+  if (process.platform === 'win32') {
+    return ['chrome', 'edge', 'firefox', 'brave', 'chromium', 'opera', 'vivaldi']
+  }
+  return ['chrome', 'chromium', 'firefox', 'edge', 'brave', 'opera', 'vivaldi']
+}
+
+/**
+ * Detect yt-dlp errors that mean cookies are missing, expired, or the site wants
+ * a browser session (`--cookies-from-browser` / bot-check / login required).
+ */
+export function isCookiesAuthError(message: string): boolean {
+  const m = message.toLowerCase()
+  return (
+    m.includes('cookies-from-browser') ||
+    m.includes('cookies from browser') ||
+    m.includes('use --cookies') ||
+    m.includes('pass cookies') ||
+    m.includes('sign in to confirm') ||
+    m.includes("you're not a bot") ||
+    m.includes('you are not a bot') ||
+    m.includes('cookies for the authentication') ||
+    m.includes('login required') ||
+    m.includes('please log in') ||
+    m.includes('please sign in') ||
+    m.includes('authentication required') ||
+    m.includes('cookies.txt not found') ||
+    // our own assertCookiesPresent message
+    m.includes('place a netscape cookies export')
+  )
+}
+
+export type CookieExportOptions = {
+  cookiesPath?: string
+  signal?: AbortSignal
+  onStatus?: (message: string) => void
+}
+
+/**
+ * Export cookies from an installed browser into a Netscape cookies.txt via:
+ *   yt-dlp --cookies-from-browser <browser> --cookies <path>
+ *
+ * Tries common browsers until one succeeds. Close Chrome/Edge if the cookie
+ * DB is locked.
+ */
+export async function exportCookiesFromBrowser(
+  ytdlp: string,
+  opts: CookieExportOptions = {},
+): Promise<string> {
+  const cookiesPath = opts.cookiesPath ?? cookiesWritePath()
+  await fs.mkdir(path.dirname(cookiesPath), {recursive: true})
+
+  const errors: string[] = []
+  for (const browser of browserCookieCandidates()) {
+    if (opts.signal?.aborted) throw new Error('Download cancelled.')
+    opts.onStatus?.(`pulling cookies from ${browser}…`)
+
+    // FAQ: yt-dlp --cookies-from-browser chrome --cookies cookies.txt
+    // Dump only — no download, no base --cookies (that file may not exist yet).
+    const {code, stdout, stderr} = await runCommand(
+      ytdlp,
+      [
+        '--cookies-from-browser',
+        browser,
+        '--cookies',
+        cookiesPath,
+        '--skip-download',
+        '--no-warnings',
+        // force a no-op extract so cookie dump still runs on all yt-dlp versions
+        '--print',
+        'id',
+        'https://www.youtube.com/robots.txt',
+      ],
+      opts.signal,
+    )
+
+    if (existsSync(cookiesPath)) {
+      try {
+        const stat = await fs.stat(cookiesPath)
+        // Netscape header alone is tiny; real exports are larger
+        if (stat.size > 64 && (code === 0 || stat.size > 200)) {
+          return cookiesPath
+        }
+      } catch {
+        // try next browser
+      }
+    }
+
+    const detail = (stderr || stdout).trim().split('\n').filter(Boolean).at(-1) || `exit ${code}`
+    errors.push(`${browser}: ${detail}`)
+  }
+
+  const hint = errors.slice(0, 3).join('\n')
+  throw new Error(
+    `Could not pull cookies from any browser. Close Chrome/Edge (they lock the cookie DB), stay signed in, then retry — or drop a cookies.txt at ~/.bonk/cookies.txt.\n${hint}`,
+  )
+}
+
+/**
+ * Ensure a cookies file exists (export from browser if missing), run `fn`, and
+ * on cookie/auth errors re-export from the browser once and retry.
+ */
+export async function withCookieRecovery<T>(
+  ytdlp: string,
+  fn: () => Promise<T>,
+  opts: CookieExportOptions = {},
+): Promise<T> {
+  if (!existsSync(resolveCookiesPath())) {
+    opts.onStatus?.('no cookies yet — snagging from browser…')
+    await exportCookiesFromBrowser(ytdlp, opts)
+  }
+
+  try {
+    return await fn()
+  } catch (error) {
+    if (opts.signal?.aborted) throw error
+    const message = error instanceof Error ? error.message : String(error)
+    if (!isCookiesAuthError(message)) throw error
+
+    opts.onStatus?.('cookies looked stale — refreshing from browser…')
+    await exportCookiesFromBrowser(ytdlp, opts)
+    return fn()
   }
 }
 
@@ -95,7 +234,7 @@ function commandWorks(cmd: string, args: string[]): Promise<boolean> {
   return new Promise(resolve => {
     let child
     try {
-      child = spawn(cmd, args, {stdio: 'ignore', timeout: 10_000})
+      child = spawn(cmd, args, {stdio: 'ignore', timeout: 10_000, windowsHide: true})
     } catch {
       resolve(false)
       return
@@ -113,7 +252,7 @@ function runCommand(
   return new Promise((resolve, reject) => {
     let child
     try {
-      child = spawn(cmd, args, {signal})
+      child = spawn(cmd, args, {signal, windowsHide: true})
     } catch (error) {
       reject(error)
       return
@@ -285,8 +424,20 @@ export type ProbeOutcome =
 /**
  * Probe a URL. Playlists surface a video picker; single videos (or one-entry
  * playlists) go straight to the format picker with full metadata.
+ *
+ * On cookie/auth errors (or missing cookies.txt), pulls cookies from the browser
+ * once and retries.
  */
-export async function probe(ytdlp: string, url: string, signal?: AbortSignal): Promise<ProbeOutcome> {
+export async function probe(
+  ytdlp: string,
+  url: string,
+  signal?: AbortSignal,
+  onStatus?: (message: string) => void,
+): Promise<ProbeOutcome> {
+  return withCookieRecovery(ytdlp, () => probeOnce(ytdlp, url, signal), {signal, onStatus})
+}
+
+async function probeOnce(ytdlp: string, url: string, signal?: AbortSignal): Promise<ProbeOutcome> {
   assertCookiesPresent()
   // Flat listing keeps multi-video playlists cheap; single videos still get full JSON.
   const args = [...baseYtDlpArgs(), '-J', '--flat-playlist', '--no-warnings', url]
@@ -310,7 +461,7 @@ export async function probe(ytdlp: string, url: string, signal?: AbortSignal): P
 
     // One entry → treat as a single video (full format probe).
     if (entries.length === 1) {
-      return probeVideo(ytdlp, entries[0]!.url, signal)
+      return probeVideoOnce(ytdlp, entries[0]!.url, signal)
     }
 
     return {
@@ -329,7 +480,20 @@ export async function probe(ytdlp: string, url: string, signal?: AbortSignal): P
 }
 
 /** Full metadata for one video — never expands a surrounding playlist. */
-export async function probeVideo(ytdlp: string, url: string, signal?: AbortSignal): Promise<ProbeResult & {kind: 'video'}> {
+export async function probeVideo(
+  ytdlp: string,
+  url: string,
+  signal?: AbortSignal,
+  onStatus?: (message: string) => void,
+): Promise<ProbeResult & {kind: 'video'}> {
+  return withCookieRecovery(ytdlp, () => probeVideoOnce(ytdlp, url, signal), {signal, onStatus})
+}
+
+async function probeVideoOnce(
+  ytdlp: string,
+  url: string,
+  signal?: AbortSignal,
+): Promise<ProbeResult & {kind: 'video'}> {
   assertCookiesPresent()
   const args = [...baseYtDlpArgs(), '-J', '--no-playlist', '--no-warnings', url]
   const stdout = await spawnYtDlpJson(ytdlp, args, signal)
@@ -348,7 +512,7 @@ export async function probeVideo(ytdlp: string, url: string, signal?: AbortSigna
 
 function spawnYtDlpJson(ytdlp: string, args: string[], signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(ytdlp, args, {signal})
+    const child = spawn(ytdlp, args, {signal, windowsHide: true})
     let out = ''
     let stderr = ''
     child.stdout.on('data', chunk => (out += chunk))
@@ -582,6 +746,8 @@ export type DownloadProgress = {
 export type DownloadHandlers = {
   onProgress: (progress: DownloadProgress) => void
   onProcessing: () => void
+  /** Status text while refreshing cookies or similar prep steps. */
+  onStatus?: (message: string) => void
 }
 
 const PROGRESS_PREFIX = 'BONK|'
@@ -597,6 +763,27 @@ export async function download(
     url: string
     infoJsonPath?: string
     /** Pretty title for the final filename (special chars OK — we sanitize). */
+    title?: string
+    choice: DownloadChoice
+    outDir: string
+  },
+  handlers: DownloadHandlers,
+  signal?: AbortSignal,
+): Promise<string> {
+  // Cookie recovery wraps only the yt-dlp fetch — encode errors are unrelated.
+  return withCookieRecovery(
+    opts.ytdlp,
+    () => downloadOnce(opts, handlers, signal),
+    {signal, onStatus: handlers.onStatus},
+  )
+}
+
+async function downloadOnce(
+  opts: {
+    ytdlp: string
+    ffmpegLocation?: string
+    url: string
+    infoJsonPath?: string
     title?: string
     choice: DownloadChoice
     outDir: string
@@ -675,7 +862,7 @@ function downloadWithYtDlp(
   }
 
   return new Promise((resolve, reject) => {
-    const child = spawn(opts.ytdlp, args, {signal})
+    const child = spawn(opts.ytdlp, args, {signal, windowsHide: true})
     activeChild = child
 
     let stderr = ''
@@ -969,7 +1156,7 @@ export function encodeForPremiere(ffmpeg: string, inputPath: string, signal?: Ab
 
 function runFfmpeg(ffmpeg: string, args: string[], signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn(ffmpeg, args, {signal})
+    const child = spawn(ffmpeg, args, {signal, windowsHide: true})
     activeChild = child
     let stderr = ''
     child.stderr.on('data', chunk => (stderr += chunk))
@@ -991,7 +1178,7 @@ function runFfmpeg(ffmpeg: string, args: string[], signal?: AbortSignal): Promis
 
 export async function probeMedia(ffmpeg: string, filepath: string): Promise<MediaProbe> {
   const info = await new Promise<string>(resolve => {
-    const child = spawn(ffmpeg, ['-hide_banner', '-i', filepath], {stdio: ['ignore', 'ignore', 'pipe']})
+    const child = spawn(ffmpeg, ['-hide_banner', '-i', filepath], {stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true})
     let stderr = ''
     child.stderr.on('data', chunk => (stderr += chunk))
     child.on('close', () => resolve(stderr))

@@ -43,7 +43,13 @@ test('rejects missing, invalid, and unknown options', () => {
   assert.match(parseArgs(['--theme']).error ?? '', /needs a value/)
   assert.match(parseArgs(['--theme', 'sepia']).error ?? '', /unknown theme/)
   assert.match(parseArgs(['--wat']).error ?? '', /unknown option/)
-  assert.match(parseArgs(['one', 'two']).error ?? '', /single url/)
+})
+
+test('accepts multiple links with options between them', () => {
+  const result = parseArgs(['https://example.com/one', '--theme=light', 'https://example.com/two'])
+  assert.equal(result.error, undefined)
+  assert.equal(result.initialUrl, 'https://example.com/one https://example.com/two')
+  assert.equal(result.themeMode, 'light')
 })
 
 test('recognizes only supported modes and cycles through all of them', () => {
