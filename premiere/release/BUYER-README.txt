@@ -1,4 +1,4 @@
-BONK FOR PREMIERE PRO 2026 — 0.2.0
+BONK FOR PREMIERE PRO 2026 — __VERSION__
 chiragvenkatesh.com
 
 Requirements
@@ -10,14 +10,14 @@ Requirements
 
 Windows
 1. Close Premiere Pro.
-2. Run Bonk-0.2.0-Windows-Setup.exe and click Install.
+2. Run Bonk-__VERSION__-Windows-Setup.exe and click Install.
 3. Reopen Premiere > Window > Extensions > Bonk.
 
 macOS
-1. Keep Install-Bonk.command beside Bonk-0.2.0-macos.zxp.
+1. Keep Install-Bonk.command beside Bonk-__VERSION__-macos.zxp.
 2. Close Premiere Pro and open Install-Bonk.command.
    If macOS prevents the script from opening, use Adobe's UPIA installer or a
-   ZXP installer you already trust with Bonk-0.2.0-macos.zxp.
+   ZXP installer you already trust with Bonk-__VERSION__-macos.zxp.
 3. Reopen Premiere > Window > Extensions > Bonk.
 
 The ZXP package is signed for Adobe CEP. The Windows setup wrapper does not yet
@@ -27,8 +27,8 @@ testing on both platforms before a paid public launch.
 
 Usage
 Save a project, select a project bin, and click the bin name beside PREMIERE.
-Paste a media link and press BONK. Choose a format. Completed downloads are
-imported into that bin. Playlists and multiple-link batches are supported.
+Paste a media link and press BONK. Bonk picks the best available quality and
+imports the finished file into that bin. Playlists and batches work too.
 Ctrl+T changes themes; Ctrl+L changes the saved download folder.
 The default download folder is ~/Downloads. Keep downloaded files in place
 because Premiere references them rather than copying them inside the project.

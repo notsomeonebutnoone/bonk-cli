@@ -1,10 +1,11 @@
 import {spawn, type ChildProcess} from 'node:child_process'
-import {createWriteStream, existsSync} from 'node:fs'
+import {createReadStream, createWriteStream, existsSync} from 'node:fs'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import {Readable} from 'node:stream'
 import {pipeline} from 'node:stream/promises'
+import {createHash} from 'node:crypto'
 import {formatBytes} from './format.js'
 
 const BONK_DIR = path.join(os.homedir(), '.bonk', 'bin')
@@ -284,11 +285,39 @@ async function fetchBundledYtDlp(onStatus: (message: string) => void, signal?: A
     throw new Error(`Could not download yt-dlp (${response.status}). Check your connection and try again.`)
   }
 
+  const sumsResponse = await fetch(`${RELEASE_BASE}/SHA2-256SUMS`, {signal})
+  if (!sumsResponse.ok) {
+    throw new Error(`Could not download yt-dlp checksums (${sumsResponse.status}). Check your connection and try again.`)
+  }
+  const expected = expectedYtDlpSha256(await sumsResponse.text(), ytDlpAssetName())
+
   const tmp = `${local}.download`
-  await pipeline(Readable.fromWeb(response.body as never), createWriteStream(tmp), {signal})
-  await fs.chmod(tmp, 0o755)
-  await fs.rename(tmp, local)
+  try {
+    await pipeline(Readable.fromWeb(response.body as never), createWriteStream(tmp), {signal})
+    if (await sha256File(tmp) !== expected) {
+      throw new Error('yt-dlp verification failed. Nothing was installed. Try again.')
+    }
+    await fs.chmod(tmp, 0o755)
+    await fs.rename(tmp, local)
+  } finally {
+    await fs.rm(tmp, {force: true}).catch(() => {})
+  }
   return local
+}
+
+/** Pull one asset's hash out of yt-dlp's published SHA2-256SUMS file. */
+export function expectedYtDlpSha256(sums: string, asset: string): string {
+  for (const line of sums.split(/\r?\n/)) {
+    const [hash, name] = line.trim().split(/\s+\*?/)
+    if (name === asset && /^[a-f0-9]{64}$/i.test(hash ?? '')) return hash!.toLowerCase()
+  }
+  throw new Error(`yt-dlp checksums do not list ${asset}. Nothing was installed.`)
+}
+
+async function sha256File(file: string): Promise<string> {
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(file)) hash.update(chunk)
+  return hash.digest('hex')
 }
 
 export async function ensureYtDlp(onStatus: (message: string) => void, signal?: AbortSignal): Promise<string> {

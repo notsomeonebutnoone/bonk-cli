@@ -2,8 +2,8 @@
 
 The customer downloads are in `release/downloads/`:
 
-- `Bonk-0.2.0-Windows-Setup.exe`: Windows x64 graphical setup. It verifies its embedded signed ZXP and invokes Adobe Creative Cloud's installed UPIA tool. It does not alter Adobe's unsigned-extension settings.
-- `Bonk-0.2.0-macOS.zip`: signed macOS ZXP, executable install script, and instructions. Includes Intel and Apple Silicon Node runtimes. The script invokes Adobe's installed UPIA tool.
+- `Bonk-<version>-Windows-Setup.exe`: Windows x64 graphical setup. It verifies its embedded signed ZXP and invokes Adobe Creative Cloud's installed UPIA tool. It does not alter Adobe's unsigned-extension settings.
+- `Bonk-<version>-macOS.zip`: signed macOS ZXP, executable install script, and instructions. Includes Intel and Apple Silicon Node runtimes. The script invokes Adobe's installed UPIA tool.
 - The separate `.zxp` files are alternatives for customers who use an extension installer.
 - `SHA256SUMS.txt` allows checking the delivered files.
 
@@ -15,11 +15,13 @@ These are release-candidate artifacts. The automated code checks, package signat
 
 The Adobe ZXP is signed with a locally generated publisher certificate and a trusted timestamp. That is distinct from OS-level publisher identity verification. The Windows EXE is not Authenticode-signed; obtain a code-signing certificate or signing service before a polished public launch. A notarized Mac app/PKG wrapper would require a Mac build environment and your Apple Developer credentials. The current Mac deliverable uses Adobe's signed-extension installation route and a shell helper; it is not a notarized PKG.
 
-The installer does not implement license keys, activation, DRM, payments, or customer download authorization. Deliver it using your site's existing paid-download system. This work does not change or publish chiragvenkatesh.com. Bonk's existing MIT license is included and permits redistribution under its terms; charging for the download does not revoke those permissions.
+The installer does not yet enforce license keys, payments, or customer download authorization. A license-key check for Lemon Squeezy is ready in `src/lib/license.ts` but is not wired into the panel. Deliver it using your site's existing paid-download system. This work does not change or publish chiragvenkatesh.com. Bonk's existing MIT license is included and permits redistribution under its terms; charging for the download does not revoke those permissions.
 
 Only upload customer artifacts from `release/downloads/`. Never upload `.release-private/`, `release/cache/`, staging directories, cookies, or this repository wholesale. Keep the publisher certificate and `signing.json` backed up privately for future signed updates.
 
 ## Rebuild
+
+To cut a new version, bump `ExtensionBundleVersion` (and the extension `Version`) in `premiere/panel/CSXS/manifest.xml`. The builder, buyer README, Mac script, Windows setup and `verify.py` all read it from there. `release/downloads/` is cleared at the start of every build.
 
 On this Windows build machine, with Node, npm dependencies, Python, Windows tar, .NET Framework C# compiler, and Git's OpenSSL installed:
 
