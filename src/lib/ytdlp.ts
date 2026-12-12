@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {Readable} from 'node:stream'
 import {pipeline} from 'node:stream/promises'
-import {createHash} from 'node:crypto'
+import {createHash, randomUUID} from 'node:crypto'
 import {formatBytes} from './format.js'
 
 const BONK_DIR = path.join(os.homedir(), '.bonk', 'bin')
@@ -165,6 +165,13 @@ export async function exportCookiesFromBrowser(
  * Ensure a cookies file exists (export from browser if missing), run `fn`, and
  * on cookie/auth errors re-export from the browser once and retry.
  */
+// Parallel jobs share one browser export instead of racing on cookies.txt.
+let cookieExport: Promise<string> | undefined
+function sharedCookieExport(ytdlp: string, opts: CookieExportOptions): Promise<string> {
+  cookieExport ??= exportCookiesFromBrowser(ytdlp, opts).finally(() => { cookieExport = undefined })
+  return cookieExport
+}
+
 export async function withCookieRecovery<T>(
   ytdlp: string,
   fn: () => Promise<T>,
@@ -172,7 +179,7 @@ export async function withCookieRecovery<T>(
 ): Promise<T> {
   if (!existsSync(resolveCookiesPath())) {
     opts.onStatus?.('no cookies yet — snagging from browser…')
-    await exportCookiesFromBrowser(ytdlp, opts)
+    await sharedCookieExport(ytdlp, opts)
   }
 
   try {
@@ -183,7 +190,7 @@ export async function withCookieRecovery<T>(
     if (!isCookiesAuthError(message)) throw error
 
     opts.onStatus?.('cookies looked stale — refreshing from browser…')
-    await exportCookiesFromBrowser(ytdlp, opts)
+    await sharedCookieExport(ytdlp, opts)
     return fn()
   }
 }
@@ -462,14 +469,15 @@ export async function probe(
   url: string,
   signal?: AbortSignal,
   onStatus?: (message: string) => void,
+  extraArgs: readonly string[] = [],
 ): Promise<ProbeOutcome> {
-  return withCookieRecovery(ytdlp, () => probeOnce(ytdlp, url, signal), {signal, onStatus})
+  return withCookieRecovery(ytdlp, () => probeOnce(ytdlp, url, signal, extraArgs), {signal, onStatus})
 }
 
-async function probeOnce(ytdlp: string, url: string, signal?: AbortSignal): Promise<ProbeOutcome> {
+async function probeOnce(ytdlp: string, url: string, signal?: AbortSignal, extraArgs: readonly string[] = []): Promise<ProbeOutcome> {
   assertCookiesPresent()
   // Flat listing keeps multi-video playlists cheap; single videos still get full JSON.
-  const args = [...baseYtDlpArgs(), '-J', '--flat-playlist', '--no-warnings', url]
+  const args = [...baseYtDlpArgs(), '-J', '--flat-playlist', '--no-warnings', ...extraArgs, url]
   const stdout = await spawnYtDlpJson(ytdlp, args, signal)
 
   let raw: RawProbeJson
@@ -490,7 +498,7 @@ async function probeOnce(ytdlp: string, url: string, signal?: AbortSignal): Prom
 
     // One entry → treat as a single video (full format probe).
     if (entries.length === 1) {
-      return probeVideoOnce(ytdlp, entries[0]!.url, signal)
+      return probeVideoOnce(ytdlp, entries[0]!.url, signal, extraArgs)
     }
 
     return {
@@ -503,7 +511,7 @@ async function probeOnce(ytdlp: string, url: string, signal?: AbortSignal): Prom
     }
   }
 
-  const infoJsonPath = path.join(os.tmpdir(), `bonk-info-${process.pid}-${Date.now()}.json`)
+  const infoJsonPath = path.join(os.tmpdir(), `bonk-info-${process.pid}-${randomUUID()}.json`)
   await fs.writeFile(infoJsonPath, stdout)
   return {kind: 'video', info: raw, infoJsonPath}
 }
@@ -514,17 +522,19 @@ export async function probeVideo(
   url: string,
   signal?: AbortSignal,
   onStatus?: (message: string) => void,
+  extraArgs: readonly string[] = [],
 ): Promise<ProbeResult & {kind: 'video'}> {
-  return withCookieRecovery(ytdlp, () => probeVideoOnce(ytdlp, url, signal), {signal, onStatus})
+  return withCookieRecovery(ytdlp, () => probeVideoOnce(ytdlp, url, signal, extraArgs), {signal, onStatus})
 }
 
 async function probeVideoOnce(
   ytdlp: string,
   url: string,
   signal?: AbortSignal,
+  extraArgs: readonly string[] = [],
 ): Promise<ProbeResult & {kind: 'video'}> {
   assertCookiesPresent()
-  const args = [...baseYtDlpArgs(), '-J', '--no-playlist', '--no-warnings', url]
+  const args = [...baseYtDlpArgs(), '-J', '--no-playlist', '--no-warnings', ...extraArgs, url]
   const stdout = await spawnYtDlpJson(ytdlp, args, signal)
 
   let info: VideoInfo
@@ -534,7 +544,7 @@ async function probeVideoOnce(
     throw new Error('Could not parse video info from yt-dlp.')
   }
 
-  const infoJsonPath = path.join(os.tmpdir(), `bonk-info-${process.pid}-${Date.now()}.json`)
+  const infoJsonPath = path.join(os.tmpdir(), `bonk-info-${process.pid}-${randomUUID()}.json`)
   await fs.writeFile(infoJsonPath, stdout)
   return {kind: 'video', info, infoJsonPath}
 }
@@ -825,7 +835,7 @@ async function downloadOnce(
 
   // ASCII-only temp name so ffmpeg never chokes on apostrophes / unicode in titles
   // (that was the "Error opening input file … That's why …" crash).
-  const token = `bonk-${process.pid}-${Date.now()}`
+  const token = `bonk-${process.pid}-${randomUUID().slice(0, 8)}`
   const rawPath = await downloadWithYtDlp({...opts, token}, handlers, signal)
 
   if (!opts.choice.premiereEncode) {

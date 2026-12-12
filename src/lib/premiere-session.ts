@@ -3,48 +3,53 @@ import path from 'node:path'
 import {createBatchDirectory, parseLinks} from './batch.js'
 import {addToHistory} from './history.js'
 import * as engine from './ytdlp.js'
+import {downloadClip, limiter, PREMIERE_FORMAT_ARGS, type ClipJob, type StreamProgress} from './turbo.js'
 
 type Emit = (event: Record<string, unknown>) => void
-type Dependencies = Pick<typeof engine, 'probe' | 'probeVideo' | 'ensureYtDlp' | 'findFfmpeg' | 'download'> & {
+type Dependencies = Pick<typeof engine, 'probe' | 'probeVideo' | 'ensureYtDlp' | 'findFfmpeg'> & {
+  downloadClip: (job: ClipJob) => Promise<string>
   createBatchDirectory: typeof createBatchDirectory
   addToHistory: typeof addToHistory
   removeMetadata: (file: string) => Promise<unknown>
+  /** Installs the packaged FFmpeg on first run; runs while links are being read. */
+  prepareRuntime: (status: (message: string) => void, signal: AbortSignal) => Promise<void>
 }
-const defaults: Dependencies = {...engine, createBatchDirectory, addToHistory,
-  removeMetadata: file => fs.rm(file, {force: true})}
+export const defaultDependencies: Dependencies = {...engine, downloadClip, createBatchDirectory, addToHistory,
+  removeMetadata: file => fs.rm(file, {force: true}), prepareRuntime: async () => {}}
 
-/** Premiere selects source quality without the CLI's resolution or codec preferences. */
-export function premiereChoice(info: engine.VideoInfo): engine.DownloadChoice {
-  const formats = info.formats ?? []
-  const audioOnly = formats.length > 0 && formats.every(f => f.vcodec === 'none')
-  return audioOnly
-    ? {kind: 'audio', label: 'best audio · mp3', premiereEncode: false,
-      args: ['-f', 'ba/b', '-x', '--audio-format', 'mp3', '--audio-quality', '0']}
-    : {kind: 'video', label: 'highest resolution + best audio', premiereEncode: true,
-      // Audio first: retain bestaudio even when the best video already contains audio.
-      args: ['-f', 'ba+bv*/b/bv*', '-S', 'res,fps', '--format-sort-force', '--merge-output-format', 'mkv']}
-}
+/** How many clips download at once. Each clip runs its video and audio streams in parallel too. */
+export const PREMIERE_CONCURRENCY = Math.max(1, Math.min(8, Number(process.env.BONK_CONCURRENCY) || 4))
 
-/** Uses the CLI's probe, batch folders and download engine. */
+type Job = {url: string; title?: string; probed?: engine.ProbeResult; expand?: boolean}
+type Track = StreamProgress & {active: boolean}
+
+/**
+ * Premiere panel session. Every link starts right away: links are read and
+ * downloaded in parallel, and each finished file is handed to Premiere as soon
+ * as it lands, while the rest keep going.
+ */
 export class PremiereSession {
   private ytdlp = ''
   private links: string[] = []
   private entries: engine.PlaylistEntry[] = []
-  private selected: engine.PlaylistEntry[] = []
-  private first?: engine.ProbeResult
-  private choices: engine.DownloadChoice[] = []
   private metadata = new Set<string>()
   private outDir = ''
   private phase = 'input'
   private playlistTitle = ''
+  private runtime?: Promise<void>
   readonly controller = new AbortController()
 
-  constructor(private emit: Emit, private deps: Dependencies = defaults) {}
+  constructor(private emit: Emit, private deps: Dependencies = defaultDependencies, private concurrency = PREMIERE_CONCURRENCY) {}
   private status = (message: string) => this.emit({type: 'status', message})
   private remember<T extends engine.ProbeResult>(result: T): T {
     this.metadata.add(result.infoJsonPath)
     return result
   }
+  private async forget(file: string) {
+    this.metadata.delete(file)
+    await this.deps.removeMetadata(file)
+  }
+
   async start(value: string, outDir: string, batchName?: string) {
     if (this.phase !== 'input') throw new Error('Return to the link screen before starting another download.')
     this.links = parseLinks(value)
@@ -56,86 +61,150 @@ export class PremiereSession {
     this.outDir = this.links.length > 1 ? this.deps.createBatchDirectory(outDir, batchName || '') : outDir
     this.phase = 'probing'
     this.emit({type: 'phase', phase: this.phase, outDir: this.outDir})
+    this.runtime = this.deps.prepareRuntime(this.status, this.controller.signal)
+    this.runtime.catch(() => {}) // surfaced when the first clip needs FFmpeg
     this.ytdlp = await this.deps.ensureYtDlp(this.status, this.controller.signal)
-    this.entries = []
-    for (const [index, link] of this.links.entries()) {
-      this.status(this.links.length > 1 ? `reading link ${index + 1}/${this.links.length}…` : 'reading the room…')
-      const result = await this.deps.probe(this.ytdlp, link, this.controller.signal, this.status)
-      this.controller.signal.throwIfAborted()
-      if (result.kind === 'playlist') {
-        this.entries.push(...result.playlist.entries)
-        this.playlistTitle = result.playlist.title
-      } else {
-        this.remember(result)
-        this.entries.push({id: String(index), url: link, title: result.info.title, duration: result.info.duration})
-        if (this.links.length === 1) {
-          this.first = result
-          this.selected = this.entries
-          this.showChoices()
-          return
-        }
-      }
+
+    if (this.links.length > 1) {
+      await this.run(this.links.map(url => ({url, expand: true})))
+      return
     }
-    if (this.links.length > 1) await this.select(-1)
-    else this.showPlaylist()
+    this.status('reading the room…')
+    const result = await this.deps.probe(this.ytdlp, this.links[0]!, this.controller.signal, this.status, PREMIERE_FORMAT_ARGS)
+    this.controller.signal.throwIfAborted()
+    if (result.kind === 'playlist') {
+      this.entries = result.playlist.entries
+      this.playlistTitle = result.playlist.title
+      this.showPlaylist()
+      return
+    }
+    await this.run([{url: this.links[0]!, title: result.info.title, probed: this.remember(result)}])
   }
   private showPlaylist() {
     this.phase = 'playlist'
     this.emit({type: 'playlist', title: this.playlistTitle, entries: this.entries})
   }
   async select(index: number) {
-    if (!['playlist', 'probing'].includes(this.phase)) throw new Error('No playlist is ready.')
+    if (this.phase !== 'playlist') throw new Error('No playlist is ready.')
     if (!Number.isInteger(index) || index < -1 || index >= this.entries.length) throw new Error('Choose an available clip.')
-    this.selected = index === -1 ? [...this.entries] : [this.entries[index]!]
-    if (!this.selected.length) throw new Error('No available clips.')
-    this.phase = 'probing'
-    this.emit({type: 'phase', phase: this.phase})
-    this.status(index === -1 ? 'sizing up the whole playlist…' : 'locking onto that clip…')
-    this.first = this.remember(await this.deps.probeVideo(this.ytdlp, this.selected[0]!.url, this.controller.signal, this.status))
-    this.showChoices()
-  }
-  private showChoices() {
-    this.controller.signal.throwIfAborted()
-    this.phase = 'choices'
-    this.choices = [premiereChoice(this.first!.info)]
-    this.emit({type: 'choices', title: this.selected.length > 1 ? `${this.selected.length} clips` : this.first!.info.title,
-      uploader: this.first!.info.uploader, duration: this.first!.info.duration,
-      choices: this.choices.map(({label, kind}) => ({label, kind})), autoSelect: 0, outDir: this.outDir})
+    const selected = index === -1 ? [...this.entries] : [this.entries[index]!]
+    if (!selected.length) throw new Error('No available clips.')
+    await this.run(selected.map(entry => ({url: entry.url, title: entry.title})))
   }
   back() {
-    if (this.phase === 'choices' && this.entries.length > 1 && this.links.length === 1) this.showPlaylist()
-    else throw new Error('Return to the link screen to start again.')
+    throw new Error('Return to the link screen to start again.')
   }
   setDirectory(directory: string) {
-    if (this.links.length > 1 || !['choices', 'playlist'].includes(this.phase)) throw new Error('Cannot change this download folder now.')
+    if (this.links.length > 1 || this.phase !== 'playlist') throw new Error('Cannot change this download folder now.')
     this.outDir = directory
   }
-  async download(index: number) {
-    if (this.phase !== 'choices' || !Number.isInteger(index) || !this.choices[index]) throw new Error('Choose an available format.')
+
+  private async run(initial: Job[]) {
+    const signal = this.controller.signal
     this.phase = 'downloading'
-    this.emit({type: 'phase', phase: this.phase})
-    const ffmpegLocation = await this.deps.findFfmpeg()
-    if (!ffmpegLocation) throw new Error('ffmpeg is missing. Reinstall Bonk dependencies and try again.')
-    for (const [index, entry] of this.selected.entries()) {
-      this.controller.signal.throwIfAborted()
-      this.emit({type: 'clip', current: index + 1, total: this.selected.length, title: entry.title})
-      const result = index === 0 ? this.first! : this.remember(await this.deps.probeVideo(this.ytdlp, entry.url, this.controller.signal, this.status))
-      const choice = premiereChoice(result.info)
-      const base = {ytdlp: this.ytdlp, ffmpegLocation, url: entry.url, choice, outDir: this.outDir, title: result.info.title || entry.title}
-      const handlers = {onStatus: this.status, onProcessing: () => this.status('making it Premiere-ready…'),
-        onProgress: (progress: engine.DownloadProgress) => this.emit({type: 'progress', ...progress})}
+    this.emit({type: 'phase', phase: this.phase, outDir: this.outDir})
+    const ffmpegReady = (async () => {
+      await this.runtime
+      const ffmpeg = await this.deps.findFfmpeg()
+      if (!ffmpeg) throw new Error('ffmpeg is missing. Reinstall Bonk dependencies and try again.')
+      return ffmpeg
+    })()
+    ffmpegReady.catch(() => {})
+
+    const slot = limiter(this.concurrency)
+    const encodeSlot = limiter(1)
+    const tracks = new Map<number, Track>()
+    const failures: string[] = []
+    const tasks: Promise<void>[] = []
+    let total = 0
+    let done = 0
+    let nextId = 0
+    let lastEmit = 0
+    const single = initial.length === 1 && !initial[0]!.expand
+
+    const label = () => {
+      const active = [...tracks.values()].filter(t => t.active).length
+      return single ? undefined : `${done}/${total} ready${active ? ` · ${active} downloading` : ''}`
+    }
+    const clip = (title: string) => this.emit({type: 'clip', current: done, total, title, label: label()})
+    const progress = (force = false) => {
+      const now = Date.now()
+      if (!force && now - lastEmit < 200) return
+      lastEmit = now
+      const all = [...tracks.values()]
+      const active = all.filter(t => t.active)
+      const downloadedBytes = all.reduce((sum, t) => sum + t.downloaded, 0)
+      const totalBytes = all.every(t => t.total) ? all.reduce((sum, t) => sum + (t.total ?? 0), 0) : undefined
+      const speed = active.reduce((sum, t) => sum + (t.speed ?? 0), 0) || undefined
+      const eta = totalBytes && speed ? Math.max(0, (totalBytes - downloadedBytes) / speed) : undefined
+      this.emit({type: 'progress', downloadedBytes, totalBytes, speed, eta, part: 0, totalParts: 1})
+    }
+
+    const work = async (job: Job) => {
+      let probed = job.probed
+      if (!probed) {
+        if (job.expand) {
+          const result = await this.deps.probe(this.ytdlp, job.url, signal, this.status, PREMIERE_FORMAT_ARGS)
+          if (result.kind === 'playlist') {
+            total--
+            for (const entry of result.playlist.entries) add({url: entry.url, title: entry.title})
+            return
+          }
+          probed = this.remember(result)
+        } else {
+          probed = this.remember(await this.deps.probeVideo(this.ytdlp, job.url, signal, this.status, PREMIERE_FORMAT_ARGS))
+        }
+      }
+      signal.throwIfAborted()
+      const id = nextId++
+      const track: Track = {downloaded: 0, active: true}
+      tracks.set(id, track)
+      const title = probed.info.title || job.title || 'video'
+      clip(title)
+      const ffmpeg = await ffmpegReady
+      const attempt = (result: engine.ProbeResult) => this.deps.downloadClip({
+        ytdlp: this.ytdlp, ffmpeg, url: job.url, info: result.info, infoJsonPath: result.infoJsonPath,
+        outDir: this.outDir, title, encodeSlot, signal, onStatus: this.status,
+        onProgress: update => { Object.assign(track, update); progress() },
+      })
       let filepath: string
       try {
-        filepath = await this.deps.download({...base, infoJsonPath: result.infoJsonPath}, handlers, this.controller.signal)
-      } catch (error) {
-        this.controller.signal.throwIfAborted()
+        filepath = await attempt(probed)
+      } catch {
+        signal.throwIfAborted()
+        // Media links expire; extract again once before giving up.
         this.status('refreshing the link…')
-        filepath = await this.deps.download(base, handlers, this.controller.signal)
+        await this.forget(probed.infoJsonPath)
+        probed = this.remember(await this.deps.probeVideo(this.ytdlp, job.url, signal, this.status, PREMIERE_FORMAT_ARGS))
+        filepath = await attempt(probed)
+      } finally {
+        track.active = false
       }
+      await this.forget(probed.infoJsonPath)
+      done++
+      if (track.total) track.downloaded = track.total
       this.emit({type: 'file', filepath})
+      clip(title)
+      progress(true)
+    }
+    const add = (job: Job) => {
+      total++
+      tasks.push(slot(() => work(job)).catch(error => {
+        if (!signal.aborted) failures.push(error instanceof Error ? error.message : String(error))
+      }))
+    }
+
+    initial.forEach(add)
+    // Playlists inside a batch add jobs while others run, so drain until nothing is left.
+    for (let i = 0; i < tasks.length; i++) await tasks[i]
+    signal.throwIfAborted()
+    if (failures.length) {
+      this.phase = 'failed'
+      if (!done) throw new Error(failures[0])
+      throw new Error(`${done} of ${total} clips ready · ${failures.length} failed: ${failures[0]}`)
     }
     this.phase = 'done'
-    this.emit({type: 'done', count: this.selected.length, outDir: this.outDir, history: this.deps.addToHistory(this.links.join(' '))})
+    this.emit({type: 'done', count: done, outDir: this.outDir, history: this.deps.addToHistory(this.links.join(' '))})
   }
   async dispose() {
     this.controller.abort()

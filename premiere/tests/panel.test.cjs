@@ -62,31 +62,37 @@ function fixture(options = {}) {
   emit({type: 'ready', history: [], outDir: '/downloads'});
   return {el, emit, procs, imports, chmods, files, rejectImports: value => { rejectImport = value; }};
 }
-test('panel automatically selects best quality and imports completed files', async () => {
+test('panel starts the download straight away and imports completed files', async () => {
   const f = fixture(); await tick();
   f.el('url').value = 'https://example.com/clip';
   await f.el('bonk').onclick();
+  assert.equal(f.procs[0].sent.length, 1);
   assert.equal(f.procs[0].sent[0].action, 'start');
   assert.equal(f.procs[0].sent[0].outDir, '/downloads');
-  f.emit({type: 'choices', title: 'Clip', autoSelect: 0, choices: [{kind: 'video', label: 'highest resolution + best audio'}], outDir: '/downloads'});
-  assert.equal(f.procs[0].sent.length, 2);
-  assert.equal(f.procs[0].sent[1].index, 0);
-  assert.equal(f.procs[0].sent[1].action, 'download');
+  f.emit({type: 'phase', phase: 'downloading', outDir: '/downloads'});
+  f.emit({type: 'clip', current: 0, total: 1, title: 'Clip'});
+  assert.equal(f.el('clip-title').textContent, 'Clip');
   f.emit({type: 'file', filepath: '/downloads/clip.mp4'});
   f.emit({type: 'done', count: 1, history: []});
   await tick();
+  assert.equal(f.procs[0].sent.length, 1);
   assert.equal(f.imports.length, 1);
   assert.equal(f.el('result-title').textContent, '✓ bonked');
 });
-test('multiple links ask for a folder before probing', async () => {
+test('multiple links start at once into a dated folder and show batch progress', async () => {
   const f = fixture(); await tick();
   f.el('url').value = 'https://example.com/one\nhttps://example.com/two\n';
   await f.el('bonk').onclick();
-  assert.equal(f.procs[0].sent.length, 0);
-  assert.equal(f.el('batch-screen').hidden, false);
-  f.el('batch-name').value = 'interviews';
-  await f.el('batch-submit').onclick();
-  assert.equal(f.procs[0].sent[0].batchName, 'interviews');
+  assert.equal(f.procs[0].sent.length, 1);
+  assert.equal(f.procs[0].sent[0].action, 'start');
+  assert.match(f.procs[0].sent[0].batchName, /^bonk-\d{4}-\d{2}-\d{2}T/);
+  assert.equal(f.procs[0].sent[0].urls, 'https://example.com/one https://example.com/two');
+  f.emit({type: 'phase', phase: 'downloading'});
+  f.emit({type: 'clip', current: 1, total: 2, title: 'Two', label: '1/2 ready · 1 downloading'});
+  assert.equal(f.el('clip-title').textContent, '1/2 ready · 1 downloading');
+  f.emit({type: 'file', filepath: '/downloads/batch/one.mp4'});
+  await tick();
+  assert.equal(f.imports.length, 1, 'finished files import while the rest download');
 });
 test('failed imports retain all pending files and retry without downloading again', async () => {
   const f = fixture(); await tick();

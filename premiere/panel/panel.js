@@ -82,10 +82,9 @@
   }
   function pick() {
     if (!items[highlight]) return;
-    var action = phase === 'playlist' ? 'select' : 'download';
-    var index = items[highlight].index;
-    screen(action === 'select' ? 'probing' : 'downloading'); status('cracking knuckles…');
-    send({action: action, index: index});
+    if (phase !== 'playlist') return;
+    screen('downloading'); status('cracking knuckles…');
+    send({action: 'select', index: items[highlight].index});
   }
   function queueImport(filepath) {
     pending.push(filepath); saved.push(filepath);
@@ -124,19 +123,7 @@
         return {index: index, label: (index + 1) + '. ' + entry.title + (entry.duration ? ' · ' + duration(entry.duration) : '')};
       })));
     }
-    if (event.type === 'choices') {
-      if (event.autoSelect === 0) {
-        el('folder').textContent = event.outDir;
-        screen('downloading'); status('selecting highest resolution and best audio…');
-        send({action: 'download', index: 0});
-        return;
-      }
-      screen('choices'); status(''); el('pick-title').textContent = event.title;
-      el('metadata').textContent = [event.uploader, duration(event.duration), 'choose your quality'].filter(Boolean).join(' · ');
-      el('folder').textContent = event.outDir;
-      showItems(event.choices.map(function (choice, index) { return {index: index, label: (choice.kind === 'audio' ? '♪ ' : '▶ ') + choice.label}; }));
-    }
-    if (event.type === 'clip') { el('clip-title').textContent = (event.total > 1 ? event.current + '/' + event.total + ' · ' : '') + event.title; el('progress-meta').textContent = ''; }
+    if (event.type === 'clip') { el('clip-title').textContent = event.label || event.title; }
     if (event.type === 'progress') {
       var percent = event.totalBytes ? Math.min(100, Math.round(event.downloadedBytes / event.totalBytes * 100)) : null;
       if (percent !== null) el('progress').value = percent; else el('progress').removeAttribute('value');
@@ -180,11 +167,10 @@
     if (!links.length || links.some(function (link) { try { return !/^https?:$/.test(new URL(link).protocol); } catch (_) { return true; } })) { status('enter full http:// or https:// links separated by spaces or newlines'); return; }
     try { if (!target) await refresh(); } catch (error) { status(error.message); return; }
     destination = Object.assign({}, target); batch = links.length > 1;
-    if (batch && phase !== 'batch') {
-      el('batch-name').value = 'bonk-' + new Date().toISOString().replace(/[:.]/g, '-'); screen('batch'); el('batch-name').focus(); return;
-    }
-    screen('probing'); status('cracking knuckles…');
-    send({action: 'start', urls: links.join(' '), outDir: outDir, batchName: batch ? el('batch-name').value : undefined});
+    // Several links start at once into a dated folder; no extra prompt in the way.
+    var batchName = 'bonk-' + new Date().toISOString().replace(/[:.]/g, '-').replace(/Z$/, '');
+    screen('probing'); status(batch ? 'starting ' + links.length + ' downloads…' : 'cracking knuckles…');
+    send({action: 'start', urls: links.join(' '), outDir: outDir, batchName: batch ? batchName : undefined});
   }
   function reset(clear) {
     if (active()) return;
@@ -196,12 +182,11 @@
   function back() {
     if (phase === 'importing' || phase === 'cancelling') return;
     if (active()) { cancelling = true; screen('cancelling'); status('cancelling…'); if (worker) worker.stdin.write('cancel\n'); return; }
-    if (phase === 'choices' && playlist && !batch) { send({action: 'back'}); return; }
     reset(false);
   }
   async function browse() {
     if (el('browse').disabled || !ready) return;
-    try { var result = await host('folder'); if (result.path) send({action: 'folder', path: result.path, updateSession: phase === 'choices' || phase === 'playlist'}); }
+    try { var result = await host('folder'); if (result.path) send({action: 'folder', path: result.path, updateSession: phase === 'playlist'}); }
     catch (error) { status(error.message); }
   }
   el('bonk').onclick = begin; el('batch-submit').onclick = begin;
@@ -223,7 +208,7 @@
   };
   function enter() {
     if (phase === 'input' || phase === 'batch') void begin();
-    else if (phase === 'choices' || phase === 'playlist') pick();
+    else if (phase === 'playlist') pick();
     else if (phase === 'result') reset(true);
   }
   el('enter-hint').onclick = enter;
@@ -242,7 +227,7 @@
     else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'l') { event.preventDefault(); void browse(); }
     else if (event.key === 'Escape') { event.preventDefault(); back(); }
     else if (event.key === 'Enter' && !event.shiftKey && event.target.tagName !== 'BUTTON') { event.preventDefault(); enter(); }
-    else if (['choices', 'playlist'].indexOf(phase) !== -1 && ['ArrowUp', 'ArrowDown'].indexOf(event.key) !== -1) {
+    else if (phase === 'playlist' && ['ArrowUp', 'ArrowDown'].indexOf(event.key) !== -1) {
       event.preventDefault(); highlight = (highlight + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length; mark(); el('choices').children[highlight].focus();
     } else if (phase === 'input' && event.key === 'ArrowUp' && !el('url').value && history.length) {
       event.preventDefault(); el('url').value = history[historyIndex++ % history.length].split(/\s+/).join('\n'); resizeInput();

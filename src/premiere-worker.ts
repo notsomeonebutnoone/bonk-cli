@@ -1,5 +1,5 @@
 import {createInterface} from 'node:readline'
-import {PremiereSession} from './lib/premiere-session.js'
+import {defaultDependencies, PremiereSession} from './lib/premiere-session.js'
 import {loadHistory} from './lib/history.js'
 import {loadDownloadDirectory, saveDownloadDirectory} from './lib/settings.js'
 import {readClipboard} from './lib/clipboard.js'
@@ -7,7 +7,7 @@ import {ensurePackagedRuntime} from './lib/premiere-runtime.js'
 
 const lines = createInterface({input: process.stdin})
 const emit = (event: Record<string, unknown>) => process.stdout.write(`${JSON.stringify(event)}\n`)
-const session = new PremiereSession(emit)
+const session = new PremiereSession(emit, {...defaultDependencies, prepareRuntime: ensurePackagedRuntime})
 let running = false
 let closing = false
 const close = async () => {
@@ -33,10 +33,6 @@ lines.on('line', line => {
       switch (request.action) {
         case 'start': await session.start(request.urls, request.outDir, request.batchName); break
         case 'select': await session.select(request.index); break
-        case 'download':
-          await ensurePackagedRuntime(message => emit({type: 'status', message}), session.controller.signal)
-          await session.download(request.index)
-          break
         case 'back': session.back(); break
         case 'folder': {
           const outDir = saveDownloadDirectory(request.path)
